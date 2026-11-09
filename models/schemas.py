@@ -1,5 +1,8 @@
 from pydantic import BaseModel, Field
+from typing import Literal
 
+
+### Reader
 class TaskRequirements(BaseModel):
     language: str = Field(description="Какой язык программирования используется")
 
@@ -18,3 +21,25 @@ class TaskRequirements(BaseModel):
     acceptance_criteria: list[str] = Field(description="Критерии для проверки решения")
 
     ambiguities: list[str] = Field(description="Возможные непонятные моменты")
+
+
+### Task_Generator
+class TaskExample(BaseModel):
+    input: str
+    output: str
+
+class TaskDescription(BaseModel):
+    title: str
+    description: str
+    input_data: str
+    output_data: str
+    constraints: list[str] = Field(default_factory=list)
+    examples: list[TaskExample] = Field(default_factory=list)
+
+class GeneratedTask(BaseModel):
+    target_topic: str
+    learning_objective: str
+    difficulty: Literal["beginner", "intermediate", "advanced"]
+    task: TaskDescription
+    expected_concepts: list[str] = Field(default_factory=list)
+
