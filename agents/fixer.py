@@ -3,11 +3,8 @@ import os
 
 from gigachat import GigaChat
 from gigachat.models import ChatCompletionRequest, ChatMessage
-from pydantic import BaseModel, Field
 
-class FixedResult(BaseModel):
-  fixed_code: str = Field(description="Исправленный код")
-  explanation: str = Field(description="Объяснение изменений")
+from models.schemas import FixedResult
 
 SYSTEM_PROMPT = """
 Ты - Fixer, агент образовательной системы для изучения программирования.

@@ -2,15 +2,8 @@ import json
 
 from gigachat import GigaChat
 from gigachat.models import ChatCompletionRequest, ChatMessage
-from pydantic import BaseModel, Field
-from typing import List
 
-class CodeIssue(BaseModel):
- line: int = Field(description="Номер строки с ошибкой")
- description: str = Field(description="Описание ошибки")
-
-class AnalysisResult(BaseModel):
- errors: List[CodeIssue] = Field(description="Список найденных ошибок")
+from models.schemas import CodeIssue, AnalysisResult
 
 SYSTEM_PROMPT = """
 Ты - Analyzer, агент образовательной системы для изучения программирования.
