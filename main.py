@@ -32,6 +32,45 @@ def accepted(report, tests):
     )
 
 
+LEVELS = ("beginner", "intermediate", "advanced")
+
+
+def target_level(level, mode):
+    if level is None:
+        return None
+    index = LEVELS.index(level) + int(mode == "challenge")
+    return LEVELS[min(index, len(LEVELS) - 1)]
+
+
+def repair_example(exercise, result, verifier, reference, runner, code, approved_code):
+    # A single disputed stdout can be checked without revealing either answer.
+    failed = [i for i, test in enumerate(result.test_results) if not test.passed]
+    if len(failed) != 1:
+        return None
+    i = failed[0]
+    test = result.test_results[i]
+    if test.error_message is not None or not isinstance(test.actual_output, str):
+        return None
+    statement = exercise.task.model_dump_json(exclude={"examples"})
+    vote = verifier.resolve(statement, test.test_case.input_data)
+    if not vote.valid_input or vote.output.rstrip() != test.actual_output.rstrip():
+        return None
+    cases = list(result.generated_tests)
+    output = test.actual_output.rstrip()
+    cases[i] = test.test_case.model_copy(update={"expected_output": output})
+    checked = Tester.test(reference, cases, runner)
+    if not checked.overall_passed or any(
+        Tester.test(program, cases, runner).overall_passed
+        for program in dict.fromkeys((code, approved_code))
+    ):
+        return None
+    repaired = exercise.model_copy(deep=True)
+    repaired.task.examples[i].output = output
+    record("repaired_exercise", repaired)
+    record("exercise_tests", checked)
+    return repaired
+
+
 def practice(task, code, goal, generator, verifier, runner, approved_code):
     feedback = None
     for _ in range(2):
@@ -92,9 +131,22 @@ def practice(task, code, goal, generator, verifier, runner, approved_code):
             feedback = {**rejected, "reason": review.feedback}
             continue
         result = Tester.test(review.reference_code, examples, runner)
-        record("exercise_tests", result)
         if result.overall_passed:
+            record("exercise_tests", result)
             return exercise
+        record("before_repair", result)
+        repaired = repair_example(
+            exercise,
+            result,
+            verifier,
+            review.reference_code,
+            runner,
+            code,
+            approved_code,
+        )
+        if repaired is not None:
+            return repaired
+        record("exercise_tests", result)
         feedback = {
             **rejected,
             "reason": "Примеры расходятся с проверочным решением",
@@ -105,7 +157,7 @@ def practice(task, code, goal, generator, verifier, runner, approved_code):
     )
 
 
-def mentor(task, code, client, runner=run_python, examples=()):
+def mentor(task, code, client, runner=run_python, examples=(), *, level=None):
     if not task.strip() or not code.strip():
         raise ValueError("Нужны условие и код")
     reader, analyzer, fixer, optimizer, tester, verifier, teacher, generator = (
@@ -152,12 +204,23 @@ def mentor(task, code, client, runner=run_python, examples=()):
         if original.overall_passed and not analysis.errors and candidate == code
         else "practice"
     )
+    difficulty = target_level(level, mode)
     lesson = teacher.explain(
-        requirements, code, proposed, report, tests, mode, analysis, original
+        requirements,
+        code,
+        proposed,
+        report,
+        tests,
+        mode,
+        analysis,
+        original,
+        difficulty,
     )
     goal = lesson.priorities[0]
     goal.mode = mode
-    if mode == "challenge" and goal.difficulty == "beginner":
+    if difficulty:
+        goal.difficulty = difficulty
+    elif mode == "challenge" and goal.difficulty == "beginner":
         goal.difficulty = "intermediate"
     if analysis.errors and analysis.errors[0].description.startswith("SyntaxError:"):
         goal.topic_id = "syntax"
@@ -180,6 +243,7 @@ def main():
     load_dotenv()
     parser = argparse.ArgumentParser(description="CodeMentor • Python 3, stdin/stdout")
     parser.add_argument("--task", type=Path, help="Условие с форматами ввода и вывода")
+    parser.add_argument("--level", choices=LEVELS, help="Сложность исходной задачи")
     parser.add_argument("--code", type=Path, help="Файл решения Python")
     parser.add_argument(
         "--example",
@@ -217,7 +281,11 @@ def main():
         parser.error("Пустое условие")
     with connect(key) as client:
         lesson, exercise = mentor(
-            "Python 3, stdin/stdout.\n" + task, code, client, examples=examples
+            "Python 3, stdin/stdout.\n" + task,
+            code,
+            client,
+            examples=examples,
+            level=args.level,
         )
     goal = lesson.priorities[0]
     new = exercise.task

@@ -110,12 +110,13 @@ class MentorTests(unittest.TestCase):
             LESSON,
             dict(TASK, difficulty="intermediate"),
             dict(REVIEW, reference_code=BAD),
+            {"valid_input": False, "output": ""},
             dict(TASK, difficulty="intermediate"),
             REVIEW,
         )
         mentor("increment", GOOD, client, run)
         self.assertEqual(client.inputs[7]["goal"]["mode"], "challenge")
-        self.assertIn("tests", client.inputs[9]["feedback"])
+        self.assertIn("tests", client.inputs[10]["feedback"])
 
     def test_rejection_stops_before_teacher(self):
         client = Client(
@@ -160,6 +161,7 @@ class MentorTests(unittest.TestCase):
             dict(REVIEW, approved=False),
             TASK,
             dict(REVIEW, reference_code=BAD),
+            {"valid_input": True, "output": "5"},
         )
         with self.assertRaisesRegex(RuntimeError, "задания"):
             mentor("increment", BAD, client, run)
@@ -387,3 +389,81 @@ class RegressionTests(unittest.TestCase):
                     lesson.priorities[0].mode,
                     "challenge" if code == GOOD else "practice",
                 )
+
+
+class ExerciseSafetyTests(unittest.TestCase):
+    def test_literal_newlines_and_ambiguous_json(self):
+        from agents.llm_utils import parse_json_answer
+
+        text = 'Ответ: ```json\n{"code":"x = 1\nprint(x)"}\n```'
+        self.assertEqual(parse_json_answer(text)["code"], "x = 1\nprint(x)")
+        self.assertEqual(
+            parse_json_answer('{"code":"x,]", "cases":[1,],}'),
+            {"code": "x,]", "cases": [1]},
+        )
+        for bad in ("{} {}", "[{}]", '{"code":'):
+            with self.assertRaises(ValueError):
+                parse_json_answer(bad)
+
+    def test_independent_repair(self):
+        wrong = dict(
+            TASK, task=dict(TASK["task"], examples=[{"input": "2\n3", "output": "999"}])
+        )
+        client = Client(
+            REQ,
+            ISSUES,
+            PLAN,
+            FIX,
+            OPT,
+            OK,
+            LESSON,
+            wrong,
+            REVIEW,
+            {"valid_input": True, "output": "5"},
+        )
+        _, exercise = mentor("increment", BAD, client, run)
+        self.assertEqual(exercise.task.examples[0].output, "5")
+        self.assertNotIn("999", str(client.inputs[-1]))
+        self.assertNotIn("reference_code", str(client.inputs[-1]))
+
+    def test_repair_cannot_turn_into_repeat(self):
+        wrong = dict(
+            TASK, task=dict(TASK["task"], examples=[{"input": "1", "output": "999"}])
+        )
+        client = Client(
+            REQ,
+            ISSUES,
+            PLAN,
+            FIX,
+            OPT,
+            OK,
+            LESSON,
+            wrong,
+            dict(REVIEW, reference_code=GOOD),
+            {"valid_input": True, "output": "2"},
+            TASK,
+            REVIEW,
+        )
+        _, exercise = mentor("increment", BAD, client, run)
+        self.assertEqual(exercise.task.examples[0].output, "5")
+
+    def test_levels(self):
+        from main import LEVELS, target_level
+
+        for level, challenge in zip(LEVELS, ("intermediate", "advanced", "advanced")):
+            self.assertEqual(target_level(level, "practice"), level)
+            self.assertEqual(target_level(level, "challenge"), challenge)
+        client = Client(
+            REQ,
+            ISSUES,
+            PLAN,
+            FIX,
+            OPT,
+            OK,
+            LESSON,
+            dict(TASK, difficulty="advanced"),
+            REVIEW,
+        )
+        lesson, _ = mentor("increment", BAD, client, run, level="advanced")
+        self.assertEqual(client.inputs[6]["difficulty"], "advanced")
+        self.assertEqual(lesson.priorities[0].difficulty, "advanced")

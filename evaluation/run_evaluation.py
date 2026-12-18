@@ -34,7 +34,9 @@ def evaluate(sample, repeat, client, runner=run_python):
     token = trace.set(events)
     try:
         task, examples = sample.public()
-        lesson, exercise = mentor(task, sample.student_code, client, runner, examples)
+        lesson, exercise = mentor(
+            task, sample.student_code, client, runner, examples, level=sample.difficulty
+        )
         record.update(exercise=exercise.model_dump(), lesson=lesson.model_dump())
         status = "success"
     except Exception as exc:  # noqa: BLE001 - isolate failures per submission

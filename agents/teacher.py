@@ -22,6 +22,7 @@ class Teacher(Agent):
         mode,
         analysis,
         original_tests,
+        difficulty=None,
     ):
         return self.ask(
             TeacherExplanation,
@@ -32,9 +33,12 @@ class Teacher(Agent):
             verification=verification,
             corrected_tests=tester_result,
             mode=mode,
-            difficulty="intermediate или advanced"
-            if mode == "challenge"
-            else "по уровню задачи",
+            difficulty=difficulty
+            or (
+                "intermediate или advanced"
+                if mode == "challenge"
+                else "по уровню задачи"
+            ),
             analysis=analysis,
             original_tests=original_tests,
         )

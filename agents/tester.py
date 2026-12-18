@@ -3,10 +3,12 @@ from models.schemas import TesterResult, TestPlan, TestResult
 from sandbox import run_python
 
 SYSTEM_PROMPT = """
-Ты Tester системы CodeMentor. По условию составь 3–5 разных независимых тестов.
+Ты Tester системы CodeMentor. По условию составь три независимых теста.
 Добавь типичный и граничный случаи. Не повторяй открытые примеры. Напиши независимое короткое решение в reference_code на Python с input() и print(). Используй только допустимые
 входы и однозначные ответы. input_data и expected_output — точные строки stdin и stdout
-без пояснений. Рассчитай ответы по условию. Не предсказывай поведение программы.
+без пояснений. Верни один объект с reference_code и generated_tests.
+Внутри JSON экранируй переносы как \\n, в Python используй одинарные кавычки.
+Каждый тест содержит name, description, input_data, expected_output, test_type (positive или edge). Рассчитай ответы по условию. Не предсказывай поведение программы.
 """
 
 

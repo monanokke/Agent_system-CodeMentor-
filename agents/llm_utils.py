@@ -9,37 +9,25 @@ from gigachat.models import ChatCompletionRequest, ChatMessage
 from pydantic import ValidationError
 from pydantic_core import to_json
 
+# Match whole quoted strings first so code and stdin stay byte-for-byte intact.
+_JSON_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])', re.DOTALL)
+
 
 def parse_json_answer(answer: str) -> dict:
-    """
-    Достаёт JSON из ответа модели.
-
-    Справляется с тремя случаями:
-    1. чистый JSON;
-    2. JSON в обёртке ```json ... ```;
-    3. JSON с лишним текстом до или после (берём от первой { до последней }).
-    """
-    text = answer.strip()
-
-    match = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
-    if match:
-        text = match.group(1).strip()
-
+    """Allow surrounding prose and literal line breaks in JSON strings."""
+    text = answer.strip().lstrip("\ufeff")
+    start = text.find("{")
+    if start < 0 or text.startswith("["):
+        raise ValueError("Нет объекта JSON")
+    decoder = json.JSONDecoder(strict=False)
     try:
-        return json.loads(text)
+        obj, end = decoder.raw_decode(text, start)
     except json.JSONDecodeError:
-        pass
-
-    start, end = text.find("{"), text.rfind("}")
-    if start != -1 and end > start:
-        try:
-            return json.loads(text[start : end + 1])
-        except json.JSONDecodeError as e:
-            raise ValueError(
-                f"Модель вернула некорректный JSON: {e}\n\nОтвет:\n{answer}"
-            ) from e
-
-    raise ValueError(f"В ответе модели нет JSON.\n\nОтвет:\n{answer}")
+        text = _JSON_TOKEN.sub(lambda m: "" if m[0] == "," else m[0], text[start:])
+        obj, end = decoder.raw_decode(text)
+    if any(c in text[end:] for c in "{}]"):
+        raise ValueError("Ожидается один объект JSON")
+    return obj
 
 
 def connect(api_key):
@@ -154,7 +142,9 @@ class Agent:
                 return result
             except (ValueError, IndexError, TypeError, AttributeError) as exc:
                 issue = "Ожидается JSON-объект"
-                if isinstance(exc, ValidationError):
+                if isinstance(exc, json.JSONDecodeError):
+                    issue = f"{exc.msg}, строка {exc.lineno}, столбец {exc.colno}. Экранируй кавычки и переносы строк."
+                elif isinstance(exc, ValidationError):
                     issue = ", ".join(
                         ".".join(map(str, e["loc"])) + " " + e["type"]
                         for e in exc.errors()[:5]
