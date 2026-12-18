@@ -26,6 +26,7 @@ class Sample(BaseModel):
     title: str
     difficulty: Level
     task: str
+    constraints: list[str] = Field(default_factory=list)
     input_description: str
     output_description: str
     student_code: str = Field(min_length=1)
@@ -44,8 +45,9 @@ class Sample(BaseModel):
         return self
 
     def public(self):
+        limits = " ".join(self.constraints)
         return (
-            f"Python 3, stdin/stdout. {self.task}\nВвод: {self.input_description}\nВывод: {self.output_description}",
+            f"Python 3, stdin/stdout. {self.title}. {self.task} {limits}\nВвод: {self.input_description}\nВывод: {self.output_description}",
             cases(self.examples),
         )
 

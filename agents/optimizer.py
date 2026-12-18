@@ -2,6 +2,7 @@ from agents.llm_utils import Agent
 from models.schemas import OptimizerResult
 
 SYSTEM_PROMPT = """
+Среда Monty поддерживает подмножество Python. Для ввода и вывода используй input() и print(), избегай sys.stdin, файлов и внешних библиотек.
 Ты - Optimizer, агент образовательной мультиагентной системы CodeMentor AI.
 
 Твоя задача — анализировать уже исправленный код и искать возможности его улучшить:

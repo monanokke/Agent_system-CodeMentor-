@@ -2,6 +2,7 @@ from agents.llm_utils import Agent
 from models.schemas import FixedResult
 
 SYSTEM_PROMPT = """
+Среда Monty поддерживает подмножество Python. Для ввода и вывода используй input() и print(), избегай sys.stdin, файлов и внешних библиотек.
 Ты - Fixer, агент образовательной системы для изучения программирования.
 
 Твоя задача - исправить ошибки в коде на основе списка проблем, найденных Analyzer.

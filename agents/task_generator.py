@@ -2,6 +2,7 @@ from agents.llm_utils import Agent
 from models.schemas import GeneratedTask
 
 SYSTEM_PROMPT = """
+Среда Monty поддерживает подмножество Python. Для ввода и вывода используй input() и print(), избегай sys.stdin, файлов и внешних библиотек.
 Ты — task_generator, агент образовательной мультиагентной системы
 для обучения программированию.
 

@@ -1,5 +1,4 @@
 import json
-import os
 import unittest
 from types import SimpleNamespace
 
@@ -161,7 +160,6 @@ class MentorTests(unittest.TestCase):
             mentor("increment", BAD, client, run)
 
 
-@unittest.skipUnless(os.getenv("TEST_DOCKER") == "1", "requires Docker")
 class SandboxTests(unittest.TestCase):
     def test_pipeline(self):
         client = Client(REQ, ISSUES, PLAN, FIX, OPT, OK, LESSON, TASK, REVIEW)
@@ -216,6 +214,14 @@ class EvaluationTests(unittest.TestCase):
             batch(folder, [sample], 2, Client(), run)
             metrics = export(folder)
             self.assertEqual(metrics["count"], 2)
+            records = json.loads((folder / "results.json").read_text(encoding="utf8"))
+            self.assertEqual(
+                [(r["test_id"], r["repeat"]) for r in records],
+                [(sample.test_id, 1), (sample.test_id, 2)],
+            )
+            self.assertEqual(
+                records[0]["exercise"]["task"]["title"], TASK["task"]["title"]
+            )
             self.assertEqual(metrics["tp"], 2)
             self.assertEqual(metrics["success_rate"], 1)
             self.assertEqual(metrics["fixed"], 0)

@@ -2,11 +2,9 @@
 
 from agents.tester import Tester
 from evaluation.data import ROOT, cases, load
-from sandbox import check_docker
 
 
 def main():
-    check_docker()
     failed = []
     for sample in load(ROOT / "dataset.json"):
         report = Tester.test(

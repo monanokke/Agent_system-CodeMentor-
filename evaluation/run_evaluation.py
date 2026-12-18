@@ -11,12 +11,12 @@ from agents.tester import Tester
 from evaluation.data import ROOT, cases, load, save
 from evaluation.metrics import export
 from main import mentor
-from sandbox import check_docker, run_python
+from sandbox import run_python
 
 
 def evaluate(sample, repeat, client, runner=run_python):
     events = []
-    record = {"test_id": sample.test_id, "repeat": repeat, "events": events}
+    record = {}
     start = perf_counter()
     expected = sample.expected
 
@@ -34,7 +34,7 @@ def evaluate(sample, repeat, client, runner=run_python):
     try:
         task, examples = sample.public()
         lesson, exercise = mentor(task, sample.student_code, client, runner, examples)
-        record.update(lesson=lesson.model_dump(), exercise=exercise.model_dump())
+        record.update(exercise=exercise.model_dump(), lesson=lesson.model_dump())
         status = "success"
     except Exception as exc:  # noqa: BLE001 - isolate failures per submission
         status = "pipeline_error"
@@ -103,7 +103,14 @@ def evaluate(sample, repeat, client, runner=run_python):
         else None,
         "seconds": seconds,
     }
-    return record
+    record["events"] = events
+    return {
+        "test_id": sample.test_id,
+        "title": sample.title,
+        "repeat": repeat,
+        "status": status,
+        **record,
+    }
 
 
 def batch(folder, rows, repeat, client, runner=run_python):
@@ -126,6 +133,7 @@ def batch(folder, rows, repeat, client, runner=run_python):
             records = [r for r in records if (r["test_id"], r["repeat"]) != key] + [
                 record
             ]
+            records.sort(key=lambda r: (r["test_id"], r["repeat"]))
             save(path, records)
             export(folder)
             print(record["summary"]["status"], record.get("error", ""), flush=True)
@@ -194,10 +202,6 @@ def main():
     key = os.getenv("GIGACHAT_CREDENTIALS")
     if not key:
         p.error("Укажите GIGACHAT_CREDENTIALS в .env")
-    try:
-        check_docker()
-    except RuntimeError as exc:
-        p.error(str(exc))
     if not args.resume:
         base.mkdir(exist_ok=True)
         n = (
