@@ -1,6 +1,8 @@
 import json
 import os
 import re
+from contextvars import ContextVar
+from time import perf_counter
 
 from gigachat import GigaChat
 from gigachat.models import ChatCompletionRequest, ChatMessage
@@ -51,6 +53,14 @@ def connect(api_key):
     )
 
 
+trace = ContextVar("trace", default=None)
+
+
+def record(name, result):
+    if trace.get() is not None:
+        trace.get().append({"stage": name, "result": result.model_dump(mode="json")})
+
+
 class Agent:
     def __init__(self, api_key=None, model=None, *, client=None):
         self.client = client if client is not None else connect(api_key)
@@ -71,10 +81,22 @@ class Agent:
                     ChatMessage(role="user", content=to_json(data).decode()),
                 ],
             )
-            response = self.client.chat.create(request)
+            event = {"stage": schema.__name__, "agent": type(self).__name__}
+            start = perf_counter()
+            try:
+                response = self.client.chat.create(request)
+            finally:
+                if trace.get() is not None:
+                    event["seconds"] = round(perf_counter() - start, 4)
+                    trace.get().append(event)
+            usage = getattr(response, "usage", None)
+            event["tokens"] = getattr(usage, "total_tokens", None)
             try:
                 answer = response.messages[0].content[0].text or ""
-                return schema.model_validate(parse_json_answer(answer), strict=True)
+                result = schema.model_validate(parse_json_answer(answer), strict=True)
+                if trace.get() is not None:
+                    event["result"] = result.model_dump(mode="json")
+                return result
             except (ValueError, IndexError, TypeError, AttributeError):
                 if attempt == 2:
                     raise RuntimeError(

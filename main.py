@@ -10,7 +10,7 @@ from httpx import HTTPError
 
 from agents.analyzer import Analyzer
 from agents.fixer import Fixer
-from agents.llm_utils import connect
+from agents.llm_utils import connect, record
 from agents.optimizer import Optimizer
 from agents.reader import Reader
 from agents.task_generator import TaskGenerator
@@ -57,6 +57,7 @@ def practice(task, code, goal, generator, verifier, runner):
             for i, e in enumerate(exercise.task.examples, 1)
         ]
         result = Tester.test(review.reference_code, examples, runner)
+        record("exercise_tests", result)
         if result.overall_passed:
             return exercise
         feedback = {
@@ -95,6 +96,7 @@ def mentor(task, code, client, runner=run_python, examples=()):
         if not any(c.input_data.rstrip() == case.input_data.rstrip() for c in cases):
             cases.append(case)
     original = tester.test(code, cases, runner)
+    record("original_tests", original)
     feedback = {"analysis": analysis, "student_tests": original}
     for attempt in range(3):
         if attempt == 0 and original.overall_passed and not analysis.errors:
@@ -104,6 +106,7 @@ def mentor(task, code, client, runner=run_python, examples=()):
         optimized = optimizer.optimize(candidate, requirements, feedback)
         proposed = optimized.optimized_code
         tests = original if proposed == code else tester.test(proposed, cases, runner)
+        record("candidate_tests", tests)
         report = verifier.verify(requirements, code, proposed, tests)
         if accepted(report, tests):
             break
@@ -112,6 +115,7 @@ def mentor(task, code, client, runner=run_python, examples=()):
         raise RuntimeError(
             "После трёх проверок решение не подтверждено. Проверьте условие и тесты."
         )
+    record("approved", optimized)
     lesson = teacher.explain(
         requirements, code, proposed, report, tests, optimized, analysis, original
     )

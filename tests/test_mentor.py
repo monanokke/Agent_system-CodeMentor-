@@ -69,6 +69,8 @@ class Client:
 
 
 def run(code, value):
+    if code == GOOD and value == "3 8 2":
+        return "8", None
     if code == REVIEW["reference_code"]:
         return "5", None
     return ("2" if code == GOOD else "1"), None
@@ -176,3 +178,45 @@ class SandboxTests(unittest.TestCase):
         ]:
             with self.subTest(code=code):
                 self.assertIsNotNone(run_python(code, "")[1])
+
+
+class EvaluationTests(unittest.TestCase):
+    def test_trace_and_holdout(self):
+        from evaluation.data import ROOT, load
+        from evaluation.run_evaluation import evaluate
+
+        sample = load(ROOT / "dataset.json")[0]
+        client = Client(REQ, ISSUES, PLAN, FIX, OPT, OK, LESSON, TASK, REVIEW)
+        result = evaluate(sample, 1, client, run)
+        self.assertEqual(result["summary"]["status"], "success")
+        self.assertEqual(result["summary"]["calls"], 9)
+        self.assertFalse(result["summary"]["fixed"])
+        self.assertEqual(len(result["hidden_after"]["test_results"]), 3)
+        for value in (sample.hidden_tests[0].input, sample.expected.error_description):
+            self.assertNotIn(value, json.dumps(client.inputs, ensure_ascii=False))
+
+    def test_failure_resume_and_repeat(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from evaluation.data import ROOT, load, save
+        from evaluation.metrics import export
+        from evaluation.run_evaluation import batch
+
+        sample = load(ROOT / "dataset.json")[0]
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            save(folder / "results.json", [])
+            batch(folder, [sample], 1, Client({}, {}, {}), run)
+            self.assertIsNone(export(folder)["accuracy"])
+            client = Client(
+                *([REQ, ISSUES, PLAN, FIX, OPT, OK, LESSON, TASK, REVIEW] * 2)
+            )
+            batch(folder, [sample], 2, client, run)
+            batch(folder, [sample], 2, Client(), run)
+            metrics = export(folder)
+            self.assertEqual(metrics["count"], 2)
+            self.assertEqual(metrics["tp"], 2)
+            self.assertEqual(metrics["success_rate"], 1)
+            self.assertEqual(metrics["fixed"], 0)
+            self.assertTrue((folder / "summary.csv").exists())

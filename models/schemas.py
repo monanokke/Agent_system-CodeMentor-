@@ -98,7 +98,24 @@ class AlternativeApproach(BaseModel):
     cons: str = ""
 
 
+Topic = Literal[
+    "min_max",
+    "loop_boundaries",
+    "indexing",
+    "initialization",
+    "conditions",
+    "syntax",
+    "strings",
+    "edge_cases",
+    "arithmetic",
+    "input_output",
+    "algorithms",
+    "other",
+]
+
+
 class LearningGoal(BaseModel):
+    topic_id: Topic = "other"
     topic: str = Field(min_length=1)
     skill: str = Field(min_length=1)
     mode: Literal["practice", "challenge"]

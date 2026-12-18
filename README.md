@@ -55,3 +55,13 @@ TEST_DOCKER=1 python -m unittest discover -s tests -v
 ```
 
 Вторая команда включает реальный запуск Python в Docker. Обе используют подготовленные ответы вместо запросов к GigaChat.
+
+## Эксперименты с 10 решениями
+
+Все команды выполняйте из корня проекта после установки зависимостей и запуска Docker. Модуль [evaluation](evaluation/README.md) сохраняет результаты по номерам тестов, повторяет эксперименты и рассчитывает метрики.
+
+```sh
+python -m evaluation.check_dataset
+python -m evaluation.run_evaluation --id 1
+python -m evaluation.metrics --run run_001
+```
