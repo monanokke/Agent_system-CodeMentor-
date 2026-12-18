@@ -1,5 +1,7 @@
-from agents.llm_utils import Agent, record
-from models.schemas import TesterResult, TestPlan, TestResult
+from pydantic import BaseModel, Field
+
+from agents.llm_utils import Agent, InvalidResponse, record
+from models.schemas import TestCase, TesterResult, TestPlan, TestResult
 from sandbox import run_python
 
 SYSTEM_PROMPT = """
@@ -12,10 +14,63 @@ SYSTEM_PROMPT = """
 """
 
 
+class ReferenceLines(BaseModel):
+    lines: list[str] = Field(min_length=1, max_length=150)
+
+
+class ExamplePair(BaseModel):
+    stdin: str
+    stdout: str
+
+
+class ExamplePairs(BaseModel):
+    cases: list[ExamplePair] = Field(min_length=2, max_length=5)
+
+
+class PlanConflict(RuntimeError):
+    """Reference and independently calculated answers disagree."""
+
+
 class Tester(Agent):
+    def split_plan(self, task):
+        # Keep code and expected results independent, even on the fallback path.
+        source = self.ask(
+            ReferenceLines,
+            "Реши задачу на Python. Верни строки кода по одной в lines, сохрани отступы. Только input и print, без sys и del.",
+            task=task,
+        )
+        pairs = self.ask(
+            ExamplePairs,
+            "Придумай три новых допустимых теста, включая граничный. Вычисли stdout по условию. stdin и stdout — строки без пояснений.",
+            task=task,
+        )
+        return TestPlan(
+            reference_code="\n".join(source.lines),
+            generated_tests=[
+                TestCase(
+                    name=str(i),
+                    description="Дополнительный тест",
+                    test_type="positive",
+                    input_data=c.stdin,
+                    expected_output=c.stdout,
+                )
+                for i, c in enumerate(pairs.cases, 1)
+            ],
+        )
+
     def checked_cases(self, task, public, verifier, runner):
         cases = list(public)
-        plan = self.ask(TestPlan, SYSTEM_PROMPT, task=task)
+        try:
+            plan = self.ask(TestPlan, SYSTEM_PROMPT, task=task)
+        except InvalidResponse:
+            return self.check_plan(self.split_plan(task), task, cases, verifier, runner)
+        try:
+            return self.check_plan(plan, task, cases, verifier, runner)
+        except PlanConflict:
+            return self.check_plan(self.split_plan(task), task, cases, verifier, runner)
+
+    def check_plan(self, plan, task, public, verifier, runner):
+        cases = list(public)
         generated = []
         for case in plan.generated_tests:
             if all(
@@ -24,9 +79,11 @@ class Tester(Agent):
             ):
                 generated.append(case)
         if not generated:
+            if not cases:
+                raise PlanConflict("Нет подтверждённых тестов")
             return cases
         if public and not self.test(plan.reference_code, public, runner).overall_passed:
-            raise RuntimeError(
+            raise PlanConflict(
                 "Проверочное решение Tester противоречит открытому примеру"
             )
         checked = self.test(plan.reference_code, generated, runner)
@@ -46,9 +103,9 @@ class Tester(Agent):
             ):
                 cases.append(case.model_copy(update={"expected_output": vote.output}))
             else:
-                raise RuntimeError("Не удалось согласовать ожидаемый ответ теста")
+                raise PlanConflict("Не удалось согласовать ожидаемый ответ теста")
         if not cases:
-            raise RuntimeError("Нет подтверждённых тестов")
+            raise PlanConflict("Нет подтверждённых тестов")
         return cases
 
     @staticmethod

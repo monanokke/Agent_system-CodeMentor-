@@ -162,6 +162,10 @@ class MentorTests(unittest.TestCase):
             TASK,
             dict(REVIEW, reference_code=BAD),
             {"valid_input": True, "output": "5"},
+            TASK,
+            dict(REVIEW, approved=False),
+            TASK,
+            dict(REVIEW, approved=False),
         )
         with self.assertRaisesRegex(RuntimeError, "задания"):
             mentor("increment", BAD, client, run)
@@ -467,3 +471,58 @@ class ExerciseSafetyTests(unittest.TestCase):
         lesson, _ = mentor("increment", BAD, client, run, level="advanced")
         self.assertEqual(client.inputs[6]["difficulty"], "advanced")
         self.assertEqual(lesson.priorities[0].difficulty, "advanced")
+
+    def test_split_plan_after_broken_json(self):
+        client = Client(
+            REQ,
+            ISSUES,
+            "bad",
+            "bad",
+            "bad",
+            {"lines": ["x = int(input())", "print(x+1)"]},
+            {"cases": [{"stdin": "1", "stdout": "2"}, {"stdin": "5", "stdout": "6"}]},
+            FIX,
+            OPT,
+            OK,
+            LESSON,
+            TASK,
+            REVIEW,
+        )
+        _, exercise = mentor("increment", BAD, client)
+        self.assertEqual(exercise.task.title, "pairs")
+        self.assertEqual(client.inputs[5], client.inputs[6])
+
+    def test_split_plan_must_pass_public_examples(self):
+        from models.schemas import TestCase
+
+        client = Client(
+            REQ,
+            ISSUES,
+            dict(
+                PLAN, reference_code=BAD, generated_tests=[dict(CASE, input_data="9")]
+            ),
+            {"lines": [BAD]},
+            {"cases": [{"stdin": "4", "stdout": "5"}, {"stdin": "5", "stdout": "6"}]},
+        )
+        with self.assertRaisesRegex(RuntimeError, "открытому"):
+            mentor("increment", BAD, client, examples=[TestCase(**CASE)])
+
+    def test_recover_after_unsupported_reference_and_rejection(self):
+        client = Client(
+            REQ,
+            ISSUES,
+            PLAN,
+            FIX,
+            OPT,
+            OK,
+            LESSON,
+            TASK,
+            dict(REVIEW, reference_code="a = {}\ndel a[0]"),
+            TASK,
+            dict(REVIEW, approved=False),
+            TASK,
+            REVIEW,
+        )
+        _, exercise = mentor("increment", BAD, client)
+        self.assertEqual(exercise.task.title, "pairs")
+        self.assertIn("instruction", client.inputs[-2]["feedback"])

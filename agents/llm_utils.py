@@ -94,6 +94,10 @@ def payload(obj):
     return obj
 
 
+class InvalidResponse(RuntimeError):
+    """The model exhausted the response validation attempts."""
+
+
 class Agent:
     def __init__(self, api_key=None, model=None, *, client=None):
         self.client = client if client is not None else connect(api_key)
@@ -151,7 +155,7 @@ class Agent:
                     )[:250]
                 event["validation_error"] = issue
                 if attempt == 2:
-                    raise RuntimeError(
+                    raise InvalidResponse(
                         f"{schema.__name__} — три некорректных ответа модели. {issue}"
                     ) from None
                 instructions += (

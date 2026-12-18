@@ -18,7 +18,7 @@ from agents.teacher import Teacher
 from agents.tester import Tester
 from agents.verifier import Verifier
 from models.schemas import ExerciseCheck, TestCase, topic_key
-from sandbox import run_python
+from sandbox import SandboxError, run_python
 
 
 def accepted(report, tests):
@@ -73,7 +73,12 @@ def repair_example(exercise, result, verifier, reference, runner, code, approved
 
 def practice(task, code, goal, generator, verifier, runner, approved_code):
     feedback = None
-    for _ in range(2):
+    for attempt in range(4):
+        if attempt >= 2:
+            feedback = {
+                **feedback,
+                "instruction": "Выбери другую постановку для того же навыка и уровня. Дай два маленьких примера с легко проверяемыми ответами. Укажи точный формат каждой строки ввода.",
+            }
         exercise = generator.generate_task(task, "Python", code, goal, feedback)
         rejected = {"previous": exercise.task.description[:500]}
         if (
@@ -130,7 +135,13 @@ def practice(task, code, goal, generator, verifier, runner, approved_code):
         if not review.approved:
             feedback = {**rejected, "reason": review.feedback}
             continue
-        result = Tester.test(review.reference_code, examples, runner)
+        try:
+            result = Tester.test(review.reference_code, examples, runner)
+        except SandboxError as exc:
+            if "NotImplementedError:" not in str(exc):
+                raise
+            feedback = {**rejected, "reason": str(exc)}
+            continue
         if result.overall_passed:
             record("exercise_tests", result)
             return exercise
@@ -153,7 +164,7 @@ def practice(task, code, goal, generator, verifier, runner, approved_code):
             "tests": result,
         }
     raise RuntimeError(
-        f"Не удалось подтвердить корректность нового задания за две попытки. {feedback['reason']}"
+        f"Не удалось подтвердить корректность нового задания за четыре попытки. {feedback['reason']}"
     )
 
 
