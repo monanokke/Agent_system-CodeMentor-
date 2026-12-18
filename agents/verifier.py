@@ -1,10 +1,7 @@
-from gigachat import GigaChat
-from gigachat.models import ChatCompletionRequest, ChatMessage
+from pydantic import BaseModel, Field
 
-from typing import Optional
-
-from models.schemas import TaskRequirements, TesterResult, VerificationResult
-from agents.llm_utils import parse_json_answer
+from agents.llm_utils import Agent, InvalidResponse, record
+from models.schemas import DisputedOutput, ExerciseReview, VerificationResult
 
 SYSTEM_PROMPT = """
 Ты - Verifier, агент образовательной системы для изучения программирования.
@@ -26,7 +23,6 @@ SYSTEM_PROMPT = """
 4. Найти исходные ошибки, которые остались неисправленными;
 5. Найти лишние изменения, не связанные с исправлением ошибки (код должен меняться минимально);
 6. Учесть результаты тестов: если есть упавшие тесты или overall_passed = false, вердикт не может быть "approved".
-   Учти, что Tester оценивает тесты по логике, а не реальным запуском, поэтому его выводы нужно перепроверять по коду.
 
 Вердикт (verdict):
 - "approved" - код соответствует всем требованиям, новых ошибок нет;
@@ -42,69 +38,69 @@ SYSTEM_PROMPT = """
 - Если информации недостаточно, выбирай "needs_review" и объясни почему в summary.
 - Если нечего указать, оставляй соответствующий список пустым.
 - Верни только корректный JSON без Markdown и пояснений.
-
-Формат JSON:
-{
-    "verdict": "approved | rejected | needs_review",
-    "requirements_check": [
-        {"requirement": "строка", "satisfied": true, "comment": "строка"}
-    ],
-    "new_issues": [],
-    "unresolved_issues": [],
-    "unnecessary_changes": [],
-    "summary": "строка"
-}
+Для каждого пункта requirements_check обязательны requirement (строка) и satisfied (true либо false). Проверь все требования. Тесты выполнены в Monty (используй input и print без системных модулей).
 """
 
 
-class Verifier:
+class Check(BaseModel):
+    text: str
+    ok: bool
+    note: str
 
-    def __init__(self, api_key: str):
-        self.client = GigaChat(
-            base_url="https://api.giga.chat/v1",
-            credentials=api_key,
-            scope="GIGACHAT_API_PERS",
-            verify_ssl_certs=False
+
+class CompactReview(VerificationResult):
+    requirements_check: list[Check] = Field(min_length=1)
+
+
+class Verifier(Agent):
+    def resolve(self, task, stdin):
+        return self.ask(
+            DisputedOutput,
+            "Перепроверь допустимость ввода по условию и вычисли точный stdout самостоятельно. Для недопустимого ввода верни valid_input=false и пустой output.",
+            task=task,
+            stdin=stdin,
         )
 
-    def verify(
-        self,
-        requirements: TaskRequirements,
-        original_code: str,
-        fixed_code: str,
-        tester_result: Optional[TesterResult] = None,
-    ) -> VerificationResult:
-
-        if not original_code.strip():
-            raise ValueError("Ошибка: Исходный код пустой")
-        if not fixed_code.strip():
-            raise ValueError("Ошибка: Исправленный код пустой")
-
-        if tester_result is not None:
-            tests_text = tester_result.model_dump_json(indent=2, exclude={"generated_tests"})
-        else:
-            tests_text = "Тесты не запускались"
-
-        user_message = (
-            "Проверь исправленный код.\n\n"
-            f"ТРЕБОВАНИЯ К РЕШЕНИЮ:\n{requirements.model_dump_json(indent=2)}\n\n"
-            f"ИСХОДНЫЙ КОД:\n{original_code}\n\n"
-            f"ИСПРАВЛЕННЫЙ КОД:\n{fixed_code}\n\n"
-            f"РЕЗУЛЬТАТЫ ТЕСТИРОВАНИЯ:\n{tests_text}"
+    def verify(self, requirements, original_code, fixed_code, tester_result):
+        data = dict(
+            requirements=requirements,
+            original_code=original_code,
+            fixed_code=fixed_code,
+            tests=tester_result,
         )
+        try:
+            return self.ask(VerificationResult, SYSTEM_PROMPT, **data)
+        except InvalidResponse:
+            # Preserve the verdict and every check. Never infer a missing boolean.
+            prompt = SYSTEM_PROMPT.split("Для каждого пункта")[0] + (
+                "Проверь все требования. Каждый элемент requirements_check — объект "
+                "с полями text (требование), ok (true либо false), note (комментарий)."
+            )
+            review = self.ask(CompactReview, prompt, **data)
+            result = VerificationResult(
+                **review.model_dump(exclude={"requirements_check"}),
+                requirements_check=[
+                    dict(requirement=c.text, satisfied=c.ok, comment=c.note)
+                    for c in review.requirements_check
+                ],
+            )
+            record("VerificationResult", result)
+            return result
 
-        request = ChatCompletionRequest(
-            model="GigaChat-3-Ultra",
-            messages=[
-                ChatMessage(role="system", content=SYSTEM_PROMPT),
-                ChatMessage(role="user", content=user_message)
-            ]
+    def review_task(self, original, goal, exercise):
+        return self.ask(
+            ExerciseReview,
+            """Проверь, что новая задача самостоятельна, отличается от исходной, тренирует выбранный навык,
+            соответствует сложности, имеет однозначные условия и верные примеры. При проблемах отклони и дай feedback.
+            Отклони пересказ той же вычислительной задачи и простую замену min на max или обратно.
+            Проверь каждый пример и ограничения на совместимость с текстом, включая границы и неполные группы.
+            Если неполные группы запрещены, округление вверх не решает задачу для остатка.
+            Оцени минимальный алгоритм решения. Отклони beginner, требующий бинарного поиска или сложной математики.
+            В practice проверь, что навык реально нужен, в challenge требуется новый шаг.
+            При отказе укажи конкретное противоречие или причину и способ исправления.
+            Дай в reference_code короткое решение Monty Python 3 только с input() и print(), без del (для словарей используй pop), sys, файлов и внешних библиотек.
+            При отклонении можно вернуть # вместо решения.""",
+            original=original,
+            goal=goal,
+            exercise=exercise,
         )
-
-        response = self.client.chat.create(request)
-
-        answer = response.messages[0].content[0].text
-
-        data = parse_json_answer(answer)
-
-        return VerificationResult.model_validate(data)

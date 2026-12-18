@@ -1,118 +1,137 @@
-import json
-from typing import Optional, Any
+from pydantic import BaseModel, Field
 
-from gigachat import GigaChat
-from gigachat.models import ChatCompletionRequest, ChatMessage
-
-from models.schemas import TaskRequirements, TesterResult
-from agents.llm_utils import parse_json_answer
-
+from agents.llm_utils import Agent, InvalidResponse, record
+from models.schemas import TestCase, TesterResult, TestPlan, TestResult
+from sandbox import SandboxError, run_python
 
 SYSTEM_PROMPT = """
-Ты - Tester, агент образовательной мультиагентной системы CodeMentor AI.
-
-Твоя задача — генерировать качественные тестовые сценарии для проверки кода
-и оценивать, проходит ли код эти тесты (включая граничные и негативные случаи).
-
-Что ты делаешь:
-1. На основе требований задачи и кода генерируешь набор тестов:
-   - позитивные (основной happy-path);
-   - граничные (edge / boundary);
-   - негативные (некорректный ввод, ошибки).
-2. Для каждого теста указываешь: название, описание, входные данные, ожидаемый результат, тип теста.
-3. Мысленно (или по логике) «прогоняешь» код по этим тестам и фиксируешь результат.
-4. Делаешь вывод: overall_passed, что именно упало, какие риски остались.
-5. Даёшь рекомендации, какие ещё тесты стоит добавить.
-
-ВАЖНЫЕ ПРАВИЛА:
-- Не исправляй код. Твоя роль — только тестирование и проверка.
-- Генерируй тесты, которые реально помогают понять корректность решения.
-- Обязательно покрывай edge-cases и негативные сценарии.
-- Если информации недостаточно — укажи это в assumptions.
-- Верни только корректный JSON без Markdown, пояснений и дополнительного текста.
-
-Формат JSON:
-{
-    "generated_tests": [
-        {
-            "name": "строка",
-            "description": "строка",
-            "input_data": "любые данные (строка/число/список/объект)",
-            "expected_output": "ожидаемый результат",
-            "test_type": "positive | edge | negative | boundary",
-            "is_critical": true/false
-        }
-    ],
-    "test_results": [
-        {
-            "test_case": { ... тот же объект TestCase ... },
-            "passed": true/false,
-            "actual_output": "что получилось (или null)",
-            "error_message": "текст ошибки или null",
-            "execution_time_ms": null
-        }
-    ],
-    "overall_passed": true/false,
-    "coverage_notes": "краткий комментарий о покрытии",
-    "summary": "итоговое резюме для пользователя",
-    "recommendations": ["что ещё стоит проверить"],
-    "assumptions": ["список сделанных предположений"]
-}
+В Monty нет del, используй pop. Не используй sys, файлы и сторонние модули. В строках Python предпочитай одинарные кавычки.
+Ты Tester системы CodeMentor. По условию составь три независимых теста.
+Используй небольшие входы, которые легко проверить вручную. Не выводи длинные последовательности, если можно выбрать меньший допустимый размер.
+Добавь типичный и граничный случаи. Не повторяй открытые примеры. Напиши независимое короткое решение в reference_code на Python с input() и print(). Используй только допустимые
+входы и однозначные ответы. input_data и expected_output — точные строки stdin и stdout
+без пояснений. Верни один объект с reference_code и generated_tests.
+Внутри JSON экранируй переносы как \\n, в Python используй одинарные кавычки.
+Каждый тест содержит name, description, input_data, expected_output, test_type (positive или edge). Рассчитай ответы по условию. Не предсказывай поведение программы.
 """
 
 
-class Tester:
+class ReferenceLines(BaseModel):
+    lines: list[str] = Field(min_length=1, max_length=150)
 
-    def __init__(self, api_key: str):
-        self.client = GigaChat(
-            base_url="https://api.giga.chat/v1",
-            credentials=api_key,
-            scope="GIGACHAT_API_PERS",
-            verify_ssl_certs=False
+
+class ExamplePair(BaseModel):
+    stdin: str
+    stdout: str
+
+
+class ExamplePairs(BaseModel):
+    cases: list[ExamplePair] = Field(min_length=2, max_length=5)
+
+
+class PlanConflict(RuntimeError):
+    """Reference and independently calculated answers disagree."""
+
+
+class Tester(Agent):
+    def split_plan(self, task):
+        # Keep code and expected results independent, even on the fallback path.
+        source = self.ask(
+            ReferenceLines,
+            "Реши задачу на Python. Верни строки кода по одной в lines, сохрани отступы. Только input и print, без sys и del.",
+            task=task,
+        )
+        pairs = self.ask(
+            ExamplePairs,
+            "Придумай три новых допустимых теста, включая граничный. Вычисли stdout по условию. stdin и stdout — строки без пояснений.",
+            task=task,
+        )
+        return TestPlan(
+            reference_code="\n".join(source.lines),
+            generated_tests=[
+                TestCase(
+                    name=str(i),
+                    description="Дополнительный тест",
+                    test_type="positive",
+                    input_data=c.stdin,
+                    expected_output=c.stdout,
+                )
+                for i, c in enumerate(pairs.cases, 1)
+            ],
         )
 
-    def test(
-        self,
-        code: str,
-        requirements: Optional[TaskRequirements] = None,
-        additional_context: Optional[str] = None
-    ) -> TesterResult:
-        """
-        Генерирует тесты и оценивает, проходит ли код эти тесты.
-        """
-        if not code.strip():
-            raise ValueError("Ошибка: Код для тестирования пустой")
+    def checked_cases(self, task, public, verifier, runner):
+        cases = list(public)
+        try:
+            plan = self.ask(TestPlan, SYSTEM_PROMPT, task=task)
+        except InvalidResponse:
+            return self.check_plan(self.split_plan(task), task, cases, verifier, runner)
+        try:
+            return self.check_plan(plan, task, cases, verifier, runner)
+        except PlanConflict:
+            pass
+        except SandboxError as exc:
+            if "NotImplementedError:" not in str(exc):
+                raise
+        return self.check_plan(self.split_plan(task), task, cases, verifier, runner)
 
-        context_parts = [f"Код для тестирования:\n\n```\n{code}\n```"]
-
-        if requirements:
-            req_text = (
-                f"\nТребования к задаче:\n"
-                f"- Язык: {requirements.language}\n"
-                f"- Цель: {requirements.task_goal}\n"
-                f"- Входные данные: {requirements.input_data}\n"
-                f"- Выходные данные: {requirements.output_data}\n"
-                f"- Ограничения: {requirements.constraints}\n"
-                f"- Edge-cases из условия: {requirements.edge_cases}\n"
-                f"- Критерии приёмки: {requirements.acceptance_criteria}\n"
+    def check_plan(self, plan, task, public, verifier, runner):
+        cases = list(public)
+        generated = []
+        for case in plan.generated_tests:
+            if all(
+                c.input_data.rstrip() != case.input_data.rstrip()
+                for c in cases + generated
+            ):
+                generated.append(case)
+        if not generated:
+            if not cases:
+                raise PlanConflict("Нет подтверждённых тестов")
+            return cases
+        if public and not self.test(plan.reference_code, public, runner).overall_passed:
+            raise PlanConflict(
+                "Проверочное решение Tester противоречит открытому примеру"
             )
-            context_parts.append(req_text)
+        checked = self.test(plan.reference_code, generated, runner)
+        record("plan_checks", checked)
+        for result in checked.test_results:
+            case = result.test_case
+            if result.passed:
+                cases.append(case)
+                continue
+            # No candidate output, student code or predicted answer in this request.
+            vote = verifier.resolve(task, case.input_data)
+            if not vote.valid_input:
+                continue
+            answer = vote.output.rstrip()
+            if answer == case.expected_output.rstrip() or (
+                not result.error_message and answer == result.actual_output.rstrip()
+            ):
+                cases.append(case.model_copy(update={"expected_output": vote.output}))
+            else:
+                raise PlanConflict("Не удалось согласовать ожидаемый ответ теста")
+        if not cases:
+            raise PlanConflict("Нет подтверждённых тестов")
+        return cases
 
-        if additional_context:
-            context_parts.append(f"\nДополнительный контекст:\n{additional_context}")
-
-        user_content = "\n".join(context_parts)
-
-        request = ChatCompletionRequest(
-            model="GigaChat-3-Ultra",
-            messages=[
-                ChatMessage(role="system", content=SYSTEM_PROMPT),
-                ChatMessage(role="user", content=user_content)
-            ]
+    @staticmethod
+    def test(code, cases, runner=run_python):
+        if not cases:
+            raise ValueError("Нет тестов")
+        results = []
+        for case in cases:
+            output, error = runner(code, case.input_data)
+            passed = error is None and output.rstrip() == case.expected_output.rstrip()
+            results.append(
+                TestResult(
+                    test_case=case,
+                    passed=passed,
+                    actual_output=output,
+                    error_message=error,
+                )
+            )
+        return TesterResult(
+            generated_tests=cases,
+            test_results=results,
+            overall_passed=all(r.passed for r in results),
         )
-
-        response = self.client.chat.create(request)
-        answer = response.messages[0].content[0].text
-
-        data = parse_json_answer(answer)
-        return TesterResult.model_validate(data)

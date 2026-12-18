@@ -1,57 +1,28 @@
-import json
-import os
-
-from gigachat import GigaChat
-from gigachat.models import ChatCompletionRequest, ChatMessage
-
+from agents.llm_utils import Agent
 from models.schemas import FixedResult
 
 SYSTEM_PROMPT = """
+В Monty нет del, используй pop. Не используй sys, файлы и сторонние модули. В строках Python предпочитай одинарные кавычки.
+Среда Monty поддерживает подмножество Python. Для ввода и вывода используй input() и print(), избегай sys.stdin, файлов и внешних библиотек.
 Ты - Fixer, агент образовательной системы для изучения программирования.
 
 Твоя задача - исправить ошибки в коде на основе списка проблем, найденных Analyzer.
 
 ВАЖНЫЕ ПРАВИЛА:
-1. Исправляй ТОЛЬКО те ошибки, которые есть в списке.
+1. Исправляй проблемы, подтверждённые анализом, тестами или замечаниями Verifier.
 2. Минимально меняй код. Не переписывай всё решение, если можно изменить пару строк.
-3. Если в списке ошибок пусто, верни исходный код без изменений.
+3. Если нет ошибок, проваленных тестов и замечаний, верни исходный код без изменений.
 4. Верни ответ СТРОГО в формате JSON без Markdown и пояснений.
-
-Формат JSON:
-{
-  "fixed_code": "текст исправленного кода",
-  "explanation": "краткое описание того, что было изменено"
-}
+Учитывай проваленные тесты и замечания к прошлой попытке. Сохраняй верное решение без изменений.
 """
 
-class Fixer:
 
-  def __init__(self, api_key: str):
-    self.client = GigaChat(
-      base_url="https://api.giga.chat/v1",
-      credentials=api_key,
-      scope="GIGACHAT_API_PERS",
-      verify_ssl_certs=False
-      )
-
-  def fix_code(self, task_text: str, code_text: str, issues_json: str) -> FixedResult:
-
-    if not code_text.strip():
-      raise ValueError("Ошибка: Код пустой")
-
-    request = ChatCompletionRequest(
-      model="GigaChat-3-Ultra",
-      messages=[
-        ChatMessage(role="system", content=SYSTEM_PROMPT),
-        ChatMessage(role="user", content=f"Условие задачи:\n{task_text}\n\nИсходный код:\n{code_text}\n\nНайденные ошибки:\n{issues_json}")
-      ]
-    )
-
-    response = self.client.chat.create(request)
-
-    answer = response.messages[0].content[0].text
-    answer = answer.replace("```json", "").replace("```", "").strip()
-
-    data = json.loads(answer)
-
-    return FixedResult.model_validate(data)
+class Fixer(Agent):
+    def fix_code(self, task_text, code_text, issues_json):
+        return self.ask(
+            FixedResult,
+            SYSTEM_PROMPT,
+            requirements=task_text,
+            code=code_text,
+            feedback=issues_json,
+        )
