@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 
 from agents.llm_utils import connect, trace
 from agents.tester import Tester
+from evaluation.audit import token_counts
 from evaluation.data import ROOT, cases, load, save
 from evaluation.metrics import export
 from main import mentor
@@ -130,6 +131,11 @@ def batch(folder, rows, repeat, client, runner=run_python):
                 f"{folder.name} • тест {row.test_id} • повтор {i}/{repeat}", flush=True
             )
             record = evaluate(row, i, client, runner)
+            for previous in records:
+                if (previous["test_id"], previous["repeat"]) == key:
+                    tokens, gaps = token_counts(previous)
+                    record["prior_tokens"] = tokens + previous.get("prior_tokens", 0)
+                    record["prior_missing"] = gaps + previous.get("prior_missing", 0)
             records = [r for r in records if (r["test_id"], r["repeat"]) != key] + [
                 record
             ]
@@ -234,10 +240,11 @@ def main():
                     "difficulty",
                     "learning_value",
                     "originality",
+                    "verdict",
                 ]
             )
             for i in range(1, repeat + 1):
-                writer.writerows([[s.test_id, i] + [""] * 7 for s in rows])
+                writer.writerows([[s.test_id, i] + [""] * 8 for s in rows])
     with connect(key) as client:
         batch(folder, rows, repeat, client)
 

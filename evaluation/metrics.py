@@ -4,6 +4,7 @@ import json
 import math
 from statistics import mean, median
 
+from evaluation.audit import audit
 from evaluation.data import ROOT, save
 
 
@@ -26,6 +27,9 @@ def score(rows):
         "fp": fp,
         "fn": fn,
         "accuracy": ratio(tp + tn, len(observed)),
+        "diagnosis_error_rate": ratio(fp + fn, len(observed)),
+        "false_positive_rate": ratio(fp, fp + tn),
+        "false_negative_rate": ratio(fn, fn + tp),
         "precision": ratio(tp, tp + fp),
         "recall": ratio(tp, tp + fn),
         "f1": ratio(2 * tp, 2 * tp + fp + fn),
@@ -70,6 +74,7 @@ def export(folder):
     config = folder / "config.json"
     if config.exists():
         metrics["planned"] = json.loads(config.read_text(encoding="utf8"))["planned"]
+    metrics["audit"] = audit(records, metrics.get("planned", len(rows)))
     review = folder / "expert_review.csv"
     if review.exists():
         with review.open(encoding="utf-8-sig", newline="") as stream:
@@ -78,6 +83,22 @@ def export(folder):
             (str(r["test_id"]), str(r["repeat"]))
             for r in rows
             if r["status"] == "success"
+        }
+        decisions = {}
+        for label in labels:
+            key = label.get("test_id"), label.get("repeat")
+            verdict = (label.get("verdict") or "").strip().lower()
+            if key in completed and verdict in {"correct", "incorrect"}:
+                decisions.setdefault(key, set()).add(verdict)
+        wrong = sum(v == {"incorrect"} for v in decisions.values())
+        agreed = sum(len(v) == 1 for v in decisions.values())
+        metrics["human_review"] = {
+            "completed": len(completed),
+            "agreed": agreed,
+            "incorrect": wrong,
+            "disputed": len(decisions) - agreed,
+            "unreviewed": len(completed) - len(decisions),
+            "error_rate": ratio(wrong, agreed),
         }
         metrics["expert"] = {}
         for key in [
