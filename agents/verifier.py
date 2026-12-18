@@ -1,5 +1,5 @@
 from agents.llm_utils import Agent
-from models.schemas import ExerciseReview, VerificationResult
+from models.schemas import DisputedOutput, ExerciseReview, VerificationResult
 
 SYSTEM_PROMPT = """
 Ты - Verifier, агент образовательной системы для изучения программирования.
@@ -41,6 +41,14 @@ SYSTEM_PROMPT = """
 
 
 class Verifier(Agent):
+    def resolve(self, task, stdin):
+        return self.ask(
+            DisputedOutput,
+            "Перепроверь допустимость ввода по условию и вычисли точный stdout самостоятельно. Для недопустимого ввода верни valid_input=false и пустой output.",
+            task=task,
+            stdin=stdin,
+        )
+
     def verify(self, requirements, original_code, fixed_code, tester_result):
         return self.ask(
             VerificationResult,
@@ -56,7 +64,8 @@ class Verifier(Agent):
             ExerciseReview,
             """Проверь, что новая задача самостоятельна, отличается от исходной, тренирует выбранный навык,
             соответствует сложности, имеет однозначные условия и верные примеры. При проблемах отклони и дай feedback.
-            Для проверки напиши независимое полное решение Python 3 со stdin/stdout в reference_code.
+            Отклони пересказ той же вычислительной задачи и простую замену min на max или обратно.
+            Дай в reference_code короткое решение Monty Python 3 только с input() и print(), без sys, файлов и внешних библиотек.
             При отклонении можно вернуть # вместо решения.""",
             original=original,
             goal=goal,

@@ -1,5 +1,7 @@
-from agents.llm_utils import Agent
-from models.schemas import AnalysisResult
+import ast
+
+from agents.llm_utils import Agent, record
+from models.schemas import AnalysisResult, CodeIssue
 
 SYSTEM_PROMPT = """
 Ты - Analyzer, агент образовательной системы для изучения программирования.
@@ -24,6 +26,19 @@ SYSTEM_PROMPT = """
 
 class Analyzer(Agent):
     def analyze_code(self, task_text, code_text):
+        try:
+            ast.parse(code_text)
+        except SyntaxError as exc:
+            result = AnalysisResult(
+                errors=[
+                    CodeIssue(
+                        line=max(1, exc.lineno or 1),
+                        description=f"SyntaxError: {exc.msg}",
+                    )
+                ]
+            )
+            record("AnalysisResult", result)
+            return result
         return self.ask(
             AnalysisResult, SYSTEM_PROMPT, requirements=task_text, code=code_text
         )

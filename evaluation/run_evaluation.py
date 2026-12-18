@@ -12,7 +12,7 @@ from evaluation.audit import token_counts
 from evaluation.data import ROOT, cases, load, save
 from evaluation.metrics import export
 from main import mentor
-from sandbox import run_python
+from sandbox import SandboxError, run_python
 
 
 def evaluate(sample, repeat, client, runner=run_python):
@@ -38,8 +38,12 @@ def evaluate(sample, repeat, client, runner=run_python):
         record.update(exercise=exercise.model_dump(), lesson=lesson.model_dump())
         status = "success"
     except Exception as exc:  # noqa: BLE001 - isolate failures per submission
-        status = "pipeline_error"
-        record["error"] = str(exc) if type(exc) is RuntimeError else type(exc).__name__
+        status = (
+            "environment_error" if isinstance(exc, SandboxError) else "pipeline_error"
+        )
+        record["error"] = (
+            str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
+        )
     finally:
         trace.reset(token)
     seconds = round(perf_counter() - start, 3)
@@ -62,7 +66,8 @@ def evaluate(sample, repeat, client, runner=run_python):
     analysis = last("AnalysisResult")
     errors = analysis["errors"] if analysis else None
     teacher = last("TeacherExplanation")
-    goal = teacher["priorities"][0] if teacher else {}
+    goal = last("selected_goal") or (teacher["priorities"][0] if teacher else {})
+    checks = [e["result"] for e in events if e["stage"] == "exercise_check"]
     calls = [e for e in events if "agent" in e]
     total = len(sample.hidden_tests)
     record["summary"] = {
@@ -103,6 +108,17 @@ def evaluate(sample, repeat, client, runner=run_python):
         if calls and all(e.get("tokens") is not None for e in calls)
         else None,
         "seconds": seconds,
+        "exercise_candidates": len(checks),
+        "student_reuse": sum(c["student_reuse"] for c in checks),
+        "solution_reuse": sum(c["solution_reuse"] for c in checks),
+        "repeats_rejected": sum(any(c.values()) for c in checks),
+        "test_disputes": sum(
+            not t["passed"] for t in (last("plan_checks") or {}).get("test_results", [])
+        ),
+        "invalid_responses": sum("validation_error" in e for e in calls),
+        "prompt_chars": sum(e["prompt_chars"] for e in calls),
+        "raw_topic": teacher["priorities"][0]["topic_id"] if teacher else None,
+        "raw_mode": teacher["priorities"][0]["mode"] if teacher else None,
     }
     record["events"] = events
     return {
@@ -241,10 +257,11 @@ def main():
                     "learning_value",
                     "originality",
                     "verdict",
+                    "gap_supported",
                 ]
             )
             for i in range(1, repeat + 1):
-                writer.writerows([[s.test_id, i] + [""] * 8 for s in rows])
+                writer.writerows([[s.test_id, i] + [""] * 9 for s in rows])
     with connect(key) as client:
         batch(folder, rows, repeat, client)
 

@@ -17,7 +17,7 @@ from agents.task_generator import TaskGenerator
 from agents.teacher import Teacher
 from agents.tester import Tester
 from agents.verifier import Verifier
-from models.schemas import TestCase
+from models.schemas import ExerciseCheck, OptimizerResult, TestCase
 from sandbox import run_python
 
 
@@ -32,7 +32,7 @@ def accepted(report, tests):
     )
 
 
-def practice(task, code, goal, generator, verifier, runner):
+def practice(task, code, goal, generator, verifier, runner, approved_code):
     feedback = None
     for _ in range(2):
         exercise = generator.generate_task(task, "Python", code, goal, feedback)
@@ -41,10 +41,6 @@ def practice(task, code, goal, generator, verifier, runner):
             or exercise.difficulty != goal.difficulty
         ):
             feedback = "Сохрани тему и сложность из цели Teacher."
-            continue
-        review = verifier.review_task(task, goal, exercise)
-        if not review.approved:
-            feedback = review.feedback
             continue
         examples = [
             TestCase(
@@ -56,13 +52,38 @@ def practice(task, code, goal, generator, verifier, runner):
             )
             for i, e in enumerate(exercise.task.examples, 1)
         ]
+        student = Tester.test(code, examples, runner).overall_passed
+        solution = (
+            student
+            if approved_code == code
+            else Tester.test(approved_code, examples, runner).overall_passed
+        )
+        duplicate = " ".join(exercise.task.description.lower().split()) in " ".join(
+            task.lower().split()
+        )
+        record(
+            "exercise_check",
+            ExerciseCheck(
+                student_reuse=student, solution_reuse=solution, duplicate=duplicate
+            ),
+        )
+        if student or solution or duplicate:
+            feedback = {
+                "rejected": exercise.task.title,
+                "reason": "Повтор или старый код проходит все примеры. Измени вычисление и добавь различающий пример.",
+            }
+            continue
+        review = verifier.review_task(task, goal, exercise)
+        if not review.approved:
+            feedback = review.feedback
+            continue
         result = Tester.test(review.reference_code, examples, runner)
         record("exercise_tests", result)
         if result.overall_passed:
             return exercise
         feedback = {
             "problem": "Примеры расходятся с проверочным решением",
-            "tests": result.test_results,
+            "tests": result,
         }
     raise RuntimeError(
         "Не удалось подтвердить корректность нового задания за две попытки."
@@ -92,18 +113,16 @@ def mentor(task, code, client, runner=run_python, examples=()):
     if not requirements.language.lower().strip().startswith(("python", "питон")):
         raise ValueError("Исполнение поддерживается только для Python 3")
     analysis = analyzer.analyze_code(requirements, code)
-    for case in tester.plan(task, requirements):
-        if not any(c.input_data.rstrip() == case.input_data.rstrip() for c in cases):
-            cases.append(case)
+    cases = tester.checked_cases(task, cases, verifier, runner)
     original = tester.test(code, cases, runner)
     record("original_tests", original)
     feedback = {"analysis": analysis, "student_tests": original}
     for attempt in range(3):
         if attempt == 0 and original.overall_passed and not analysis.errors:
-            candidate = code
+            optimized = OptimizerResult(original_code=code, optimized_code=code)
         else:
             candidate = fixer.fix_code(requirements, code, feedback).fixed_code
-        optimized = optimizer.optimize(candidate, requirements, feedback)
+            optimized = optimizer.optimize(candidate, requirements, analysis)
         proposed = optimized.optimized_code
         tests = original if proposed == code else tester.test(proposed, cases, runner)
         record("candidate_tests", tests)
@@ -116,10 +135,24 @@ def mentor(task, code, client, runner=run_python, examples=()):
             "После трёх проверок решение не подтверждено. Проверьте условие и тесты."
         )
     record("approved", optimized)
-    lesson = teacher.explain(
-        requirements, code, proposed, report, tests, optimized, analysis, original
+    mode = (
+        "challenge"
+        if original.overall_passed and not analysis.errors and proposed == code
+        else "practice"
     )
-    exercise = practice(task, code, lesson.priorities[0], generator, verifier, runner)
+    lesson = teacher.explain(
+        requirements, code, proposed, report, tests, mode, analysis, original
+    )
+    goal = lesson.priorities[0]
+    goal.mode = mode
+    if mode == "challenge" and goal.difficulty == "beginner":
+        goal.difficulty = "intermediate"
+    if analysis.errors and analysis.errors[0].description.startswith("SyntaxError:"):
+        goal.topic_id = "syntax"
+        goal.topic = "Синтаксис Python"
+    lesson.priorities = [goal]
+    record("selected_goal", goal)
+    exercise = practice(task, code, goal, generator, verifier, runner, proposed)
     return lesson, exercise
 
 

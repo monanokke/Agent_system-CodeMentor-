@@ -16,7 +16,7 @@ CASE = {
     "expected_output": "2",
     "test_type": "positive",
 }
-PLAN = {"generated_tests": [CASE]}
+PLAN = {"reference_code": GOOD, "generated_tests": [CASE]}
 REQ = {"language": "Python", "task_goal": "increment"}
 ISSUES = {"errors": [{"line": 1, "description": "missing increment"}]}
 FIX = {"fixed_code": GOOD, "explanation": "increment"}
@@ -26,6 +26,7 @@ OK = {
     "requirements_check": [{"requirement": "increment", "satisfied": True}],
 }
 GOAL = {
+    "topic_id": "arithmetic",
     "mode": "practice",
     "topic": "addition",
     "skill": "add",
@@ -103,17 +104,16 @@ class MentorTests(unittest.TestCase):
             REQ,
             {"errors": []},
             PLAN,
-            OPT,
             OK,
-            {"priorities": [dict(GOAL, mode="challenge")]},
-            TASK,
+            LESSON,
+            dict(TASK, difficulty="intermediate"),
             dict(REVIEW, reference_code=BAD),
-            TASK,
+            dict(TASK, difficulty="intermediate"),
             REVIEW,
         )
         mentor("increment", GOOD, client, run)
-        self.assertEqual(client.inputs[6]["goal"]["mode"], "challenge")
-        self.assertIn("tests", client.inputs[8]["feedback"])
+        self.assertEqual(client.inputs[5]["goal"]["mode"], "challenge")
+        self.assertIn("tests", client.inputs[7]["feedback"])
 
     def test_rejection_stops_before_teacher(self):
         client = Client(
@@ -137,10 +137,13 @@ class MentorTests(unittest.TestCase):
     def test_user_example_overrides_model(self):
         from models.schemas import TestCase
 
-        conflict = {"generated_tests": [dict(CASE, expected_output="wrong")]}
+        conflict = {
+            "reference_code": GOOD,
+            "generated_tests": [dict(CASE, expected_output="wrong")],
+        }
         client = Client(REQ, ISSUES, conflict, FIX, OPT, OK, LESSON, TASK, REVIEW)
         mentor("increment", BAD, client, run, [TestCase(**CASE)])
-        self.assertEqual(client.inputs[5]["tests"]["generated_tests"], [CASE])
+        self.assertEqual(client.inputs[5]["tests"]["cases"][0]["expected"], "2")
 
     def test_invalid_exercise(self):
         client = Client(
@@ -226,3 +229,112 @@ class EvaluationTests(unittest.TestCase):
             self.assertEqual(metrics["success_rate"], 1)
             self.assertEqual(metrics["fixed"], 0)
             self.assertTrue((folder / "summary.csv").exists())
+            (folder / "expert_review.csv").write_text(
+                "test_id;repeat;gap_supported;verdict;relevance;clarity;correctness;difficulty;learning_value;originality\n1;1;yes;correct;5;5;4;4;3;3\n1;2;no;incorrect;;;;;;\n"
+            )
+            metrics = export(folder)
+            self.assertEqual(metrics["learning_gap_precision"], 0.5)
+            self.assertEqual(metrics["educational_quality_5"], 4)
+            self.assertEqual(metrics["student_reuse_rate"], 0)
+
+
+class RegressionTests(unittest.TestCase):
+    def test_syntax_without_model(self):
+        from agents.analyzer import Analyzer
+
+        result = Analyzer(client=Client()).analyze_code(REQ, "x = 1\nprint(x")
+        self.assertEqual(result.errors[0].line, 2)
+
+    def test_even_numbers(self):
+        from agents.tester import Tester
+        from agents.verifier import Verifier
+        from sandbox import run_python
+
+        case = dict(CASE, input_data="-2 -3 0 7", expected_output="3")
+        plan = {
+            "generated_tests": [case],
+            "reference_code": "print(sum(x%2==0 for x in map(int,input().split())))",
+        }
+        client = Client(plan, {"valid_input": True, "output": "2"})
+        cases = Tester(client=client).checked_cases(
+            "Сколько чётных?", [], Verifier(client=client), run_python
+        )
+        self.assertEqual(cases[0].expected_output, "2")
+        self.assertNotIn("expected_output", client.inputs[1])
+
+    def test_repeat_rejected(self):
+        import copy
+
+        duplicate = copy.deepcopy(TASK)
+        duplicate["task"]["examples"] = [{"input": "1", "output": "1"}]
+        client = Client(
+            REQ, ISSUES, PLAN, FIX, OPT, OK, LESSON, duplicate, TASK, REVIEW
+        )
+        _, exercise = mentor("increment", BAD, client)
+        self.assertEqual(exercise.task.examples[0].output, "5")
+        self.assertIn("reason", client.inputs[-2]["feedback"])
+
+    def test_topic(self):
+        from pydantic import ValidationError
+
+        from models.schemas import LearningGoal
+
+        goal = dict(GOAL, topic="loop_boundaries", topic_id="other")
+        self.assertEqual(LearningGoal(**goal).topic_id, "loop_boundaries")
+        goal.pop("topic_id")
+        with self.assertRaises(ValidationError):
+            LearningGoal(**dict(goal, topic="неизвестно"))
+
+    def test_diagnostics(self):
+        from agents.llm_utils import trace
+
+        events = []
+        token = trace.set(events)
+        try:
+            Reader(client=Client({}, REQ)).read_task("test")
+        finally:
+            trace.reset(token)
+        self.assertIn("language", events[0]["validation_error"])
+        self.assertGreater(events[0]["prompt_chars"], 0)
+
+    def test_environment_failure_is_not_a_wrong_answer(self):
+        from evaluation.data import ROOT, load
+        from evaluation.run_evaluation import evaluate
+        from sandbox import SandboxError
+
+        def runner(code, stdin):
+            if code == GOOD:
+                raise SandboxError("worker unavailable")
+            return "1", None
+
+        result = evaluate(
+            load(ROOT / "dataset.json")[0], 1, Client(REQ, ISSUES, PLAN), runner
+        )
+        self.assertEqual(result["status"], "environment_error")
+        self.assertIsNone(result["summary"]["after"])
+
+    def test_recheck_old_attempt(self):
+        from evaluation.recheck import recheck
+
+        events = [
+            {
+                "stage": "ExerciseReview",
+                "result": {
+                    "reference_code": "import sys\nprint(sys.stdin.read().strip())"
+                },
+            },
+            {
+                "stage": "exercise_tests",
+                "result": {
+                    "overall_passed": False,
+                    "test_results": [
+                        {"test_case": {"input_data": "5", "expected_output": "5"}}
+                    ],
+                },
+            },
+        ]
+        row = {"test_id": 7, "repeat": 1, "events": events}
+        replay = recheck([row], {7: "print(0)"})[0]
+        self.assertEqual(replay["reference_passed"], 1)
+        self.assertEqual(replay["student_passed"], 0)
+        self.assertFalse(events[1]["result"]["overall_passed"])

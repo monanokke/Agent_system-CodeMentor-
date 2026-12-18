@@ -1,6 +1,6 @@
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class TaskRequirements(BaseModel):
@@ -115,7 +115,32 @@ Topic = Literal[
 
 
 class LearningGoal(BaseModel):
-    topic_id: Topic = "other"
+    topic_id: Topic
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_topic(cls, data):
+        if not isinstance(data, dict):
+            return data
+        aliases = {
+            "синтаксис": "syntax",
+            "условия": "conditions",
+            "индексация": "indexing",
+            "границы цикла": "loop_boundaries",
+            "минимум и максимум": "min_max",
+            "нахождение минимума и максимума": "min_max",
+            "арифметика": "arithmetic",
+            "граничные случаи": "edge_cases",
+            "строки": "strings",
+            "инициализация переменных": "initialization",
+        }
+        for field in ("topic_id", "topic"):
+            raw = str(data.get(field, "")).lower().strip()
+            key = aliases.get(raw, raw.replace(" ", "_").replace("-", "_"))
+            if key in get_args(Topic) and key != "other":
+                return {**data, "topic_id": key}
+        return data
+
     topic: str = Field(min_length=1)
     skill: str = Field(min_length=1)
     mode: Literal["practice", "challenge"]
@@ -185,6 +210,7 @@ class TesterResult(BaseModel):
 
 
 class TestPlan(BaseModel):
+    reference_code: str = Field(min_length=1)
     generated_tests: list[TestCase] = Field(min_length=1, max_length=5)
 
 
@@ -192,3 +218,14 @@ class ExerciseReview(BaseModel):
     approved: bool
     feedback: str
     reference_code: str = Field(min_length=1)
+
+
+class DisputedOutput(BaseModel):
+    valid_input: bool
+    output: str
+
+
+class ExerciseCheck(BaseModel):
+    student_reuse: bool
+    solution_reuse: bool
+    duplicate: bool

@@ -40,6 +40,16 @@ def score(rows):
         if all(r["tokens"] is not None for r in rows)
         else None,
     }
+    candidates = sum(r.get("exercise_candidates", 0) for r in rows)
+    result["exercise_candidates"] = candidates
+    for name in ("student_reuse", "solution_reuse", "repeats_rejected"):
+        result[name + "_rate"] = ratio(sum(r.get(name, 0) for r in rows), candidates)
+    for name in ("test_disputes", "invalid_responses", "prompt_chars"):
+        result[name] = (
+            sum(r[name] for r in rows if name in r)
+            if any(name in r for r in rows)
+            else None
+        )
     if times:
         result.update(
             mean_seconds=round(mean(times), 3),
@@ -84,6 +94,21 @@ def export(folder):
             for r in rows
             if r["status"] == "success"
         }
+        supported = {}
+        practice = {
+            (str(r["test_id"]), str(r["repeat"]))
+            for r in rows
+            if r["mode"] == "practice" and r["status"] == "success"
+        }
+        for label in labels:
+            key = label.get("test_id"), label.get("repeat")
+            vote = (label.get("gap_supported") or "").strip().lower()
+            if key in practice and vote in {"yes", "no"}:
+                supported.setdefault(key, set()).add(vote)
+        agreed_gaps = sum(len(v) == 1 for v in supported.values())
+        result_count = sum(v == {"yes"} for v in supported.values())
+        metrics["learning_gap_precision"] = ratio(result_count, agreed_gaps)
+        metrics["learning_gap_n"] = agreed_gaps
         decisions = {}
         for label in labels:
             key = label.get("test_id"), label.get("repeat")
@@ -119,6 +144,12 @@ def export(folder):
                 "n": len(votes),
                 "mean": ratio(sum(votes), len(votes)),
             }
+    dimensions = [
+        v["mean"] for v in metrics.get("expert", {}).values() if v["mean"] is not None
+    ]
+    metrics["educational_quality_5"] = (
+        round(mean(dimensions), 3) if len(dimensions) == 6 else None
+    )
     metrics["by_level"] = {
         level: score([r for r in rows if r["level"] == level])
         for level in sorted({r["level"] for r in rows})
@@ -131,7 +162,11 @@ def export(folder):
     save(folder / "metrics.json", metrics)
     if rows:
         with (folder / "summary.csv").open("w", encoding="utf-8-sig", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=list(rows[0]), delimiter=";")
+            writer = csv.DictWriter(
+                f,
+                fieldnames=list(dict.fromkeys(k for row in rows for k in row)),
+                delimiter=";",
+            )
             writer.writeheader()
             writer.writerows(rows)
     return metrics

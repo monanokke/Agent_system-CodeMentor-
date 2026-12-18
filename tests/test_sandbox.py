@@ -12,3 +12,15 @@ class SandboxTests(unittest.TestCase):
 
     def test_output_limit(self):
         self.assertTrue(run_python("print('x'*9000)", "")[1])
+
+    def test_mixed_stdin(self):
+        code = """import sys
+print(sys.stdin.readline().strip())
+print(input())
+print(sys.stdin.read().strip())
+print("sys.stdin.read()")
+"""
+        self.assertEqual(
+            run_python(code, "one\ntwo\nthree\nfour"),
+            ("one\ntwo\nthree\nfour\nsys.stdin.read()\n", None),
+        )
