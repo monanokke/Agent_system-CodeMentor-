@@ -17,7 +17,7 @@ from agents.task_generator import TaskGenerator
 from agents.teacher import Teacher
 from agents.tester import Tester
 from agents.verifier import Verifier
-from models.schemas import ExerciseCheck, OptimizerResult, TestCase
+from models.schemas import ExerciseCheck, TestCase
 from sandbox import run_python
 
 
@@ -117,12 +117,9 @@ def mentor(task, code, client, runner=run_python, examples=()):
     original = tester.test(code, cases, runner)
     record("original_tests", original)
     feedback = {"analysis": analysis, "student_tests": original}
-    for attempt in range(3):
-        if attempt == 0 and original.overall_passed and not analysis.errors:
-            optimized = OptimizerResult(original_code=code, optimized_code=code)
-        else:
-            candidate = fixer.fix_code(requirements, code, feedback).fixed_code
-            optimized = optimizer.optimize(candidate, requirements, analysis)
+    for _ in range(3):
+        candidate = fixer.fix_code(requirements, code, feedback).fixed_code
+        optimized = optimizer.optimize(candidate, requirements, analysis)
         proposed = optimized.optimized_code
         tests = original if proposed == code else tester.test(proposed, cases, runner)
         record("candidate_tests", tests)
@@ -137,7 +134,7 @@ def mentor(task, code, client, runner=run_python, examples=()):
     record("approved", optimized)
     mode = (
         "challenge"
-        if original.overall_passed and not analysis.errors and proposed == code
+        if original.overall_passed and not analysis.errors and candidate == code
         else "practice"
     )
     lesson = teacher.explain(

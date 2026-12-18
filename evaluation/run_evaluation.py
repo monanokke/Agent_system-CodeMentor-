@@ -63,7 +63,7 @@ def evaluate(sample, repeat, client, runner=run_python):
     except Exception as exc:  # noqa: BLE001 - isolate failures per submission
         record["control_error"] = type(exc).__name__
         status = "control_error"
-    analysis = last("AnalysisResult")
+    analysis = last("merged_analysis") or last("AnalysisResult")
     errors = analysis["errors"] if analysis else None
     teacher = last("TeacherExplanation")
     goal = last("selected_goal") or (teacher["priorities"][0] if teacher else {})
@@ -103,6 +103,7 @@ def evaluate(sample, repeat, client, runner=run_python):
         "fix_attempts": sum(
             e["stage"] == "FixedResult" and "result" in e for e in calls
         ),
+        "agents_completed": len({e["agent"] for e in calls if "result" in e}),
         "calls": len(calls),
         "tokens": sum(e["tokens"] for e in calls)
         if calls and all(e.get("tokens") is not None for e in calls)

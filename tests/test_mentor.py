@@ -104,6 +104,8 @@ class MentorTests(unittest.TestCase):
             REQ,
             {"errors": []},
             PLAN,
+            FIX,
+            OPT,
             OK,
             LESSON,
             dict(TASK, difficulty="intermediate"),
@@ -112,8 +114,8 @@ class MentorTests(unittest.TestCase):
             REVIEW,
         )
         mentor("increment", GOOD, client, run)
-        self.assertEqual(client.inputs[5]["goal"]["mode"], "challenge")
-        self.assertIn("tests", client.inputs[7]["feedback"])
+        self.assertEqual(client.inputs[7]["goal"]["mode"], "challenge")
+        self.assertIn("tests", client.inputs[9]["feedback"])
 
     def test_rejection_stops_before_teacher(self):
         client = Client(
@@ -239,10 +241,12 @@ class EvaluationTests(unittest.TestCase):
 
 
 class RegressionTests(unittest.TestCase):
-    def test_syntax_without_model(self):
+    def test_syntax_with_model(self):
         from agents.analyzer import Analyzer
 
-        result = Analyzer(client=Client()).analyze_code(REQ, "x = 1\nprint(x")
+        client = Client({"errors": []})
+        result = Analyzer(client=client).analyze_code(REQ, "x = 1\nprint(x")
+        self.assertEqual(client.inputs[0]["syntax_check"]["line"], 2)
         self.assertEqual(result.errors[0].line, 2)
 
     def test_even_numbers(self):
@@ -338,3 +342,48 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(replay["reference_passed"], 1)
         self.assertEqual(replay["student_passed"], 0)
         self.assertFalse(events[1]["result"]["overall_passed"])
+
+    def test_all_agents_for_every_completed_path(self):
+        from agents.llm_utils import trace
+
+        expected = [
+            "Reader",
+            "Analyzer",
+            "Tester",
+            "Fixer",
+            "Optimizer",
+            "Verifier",
+            "Teacher",
+            "TaskGenerator",
+            "Verifier",
+        ]
+        for code in (GOOD, BAD, "print("):
+            with self.subTest(code=code):
+                task = dict(TASK, difficulty="intermediate") if code == GOOD else TASK
+                if code == "print(":
+                    task = dict(task, target_topic="Синтаксис Python")
+                client = Client(
+                    REQ,
+                    ISSUES if code == BAD else {"errors": []},
+                    PLAN,
+                    FIX,
+                    OPT,
+                    OK,
+                    LESSON,
+                    task,
+                    REVIEW,
+                )
+                events = []
+                token = trace.set(events)
+                try:
+                    lesson, _ = mentor("increment", code, client)
+                finally:
+                    trace.reset(token)
+                self.assertEqual(
+                    [e["agent"] for e in events if "agent" in e and "result" in e],
+                    expected,
+                )
+                self.assertEqual(
+                    lesson.priorities[0].mode,
+                    "challenge" if code == GOOD else "practice",
+                )

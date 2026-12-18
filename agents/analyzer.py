@@ -26,19 +26,26 @@ SYSTEM_PROMPT = """
 
 class Analyzer(Agent):
     def analyze_code(self, task_text, code_text):
+        syntax = None
         try:
             ast.parse(code_text)
         except SyntaxError as exc:
-            result = AnalysisResult(
-                errors=[
-                    CodeIssue(
-                        line=max(1, exc.lineno or 1),
-                        description=f"SyntaxError: {exc.msg}",
-                    )
-                ]
+            syntax = CodeIssue(
+                line=max(1, exc.lineno or 1), description=f"SyntaxError: {exc.msg}"
             )
-            record("AnalysisResult", result)
-            return result
-        return self.ask(
-            AnalysisResult, SYSTEM_PROMPT, requirements=task_text, code=code_text
+        result = self.ask(
+            AnalysisResult,
+            SYSTEM_PROMPT,
+            requirements=task_text,
+            code=code_text,
+            syntax_check=syntax,
         )
+        if syntax:
+            # Keep the exact parser location even if the model misses it.
+            result.errors = [syntax] + [
+                e
+                for e in result.errors
+                if e.line != syntax.line or "syntaxerror" not in e.description.lower()
+            ]
+            record("merged_analysis", result)
+        return result
