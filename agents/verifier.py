@@ -4,7 +4,7 @@ from gigachat.models import ChatCompletionRequest, ChatMessage
 from typing import Optional
 
 from models.schemas import TaskRequirements, TesterResult, VerificationResult
-from llm_utils import parse_json_answer
+from agents.llm_utils import parse_json_answer
 
 SYSTEM_PROMPT = """
 Ты - Verifier, агент образовательной системы для изучения программирования.

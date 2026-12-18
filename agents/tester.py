@@ -5,6 +5,7 @@ from gigachat import GigaChat
 from gigachat.models import ChatCompletionRequest, ChatMessage
 
 from models.schemas import TaskRequirements, TesterResult
+from agents.llm_utils import parse_json_answer
 
 
 SYSTEM_PROMPT = """
@@ -113,5 +114,5 @@ class Tester:
         response = self.client.chat.create(request)
         answer = response.messages[0].content[0].text
 
-        data = json.loads(answer)
+        data = parse_json_answer(answer)
         return TesterResult.model_validate(data)

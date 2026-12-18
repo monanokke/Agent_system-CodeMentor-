@@ -3,8 +3,8 @@ from gigachat.models import ChatCompletionRequest, ChatMessage
 
 from typing import Optional
 
-from models.schemas import TaskRequirements, TesterResult, VerificationResult, TeacherExplanation
-from llm_utils import parse_json_answer
+from models.schemas import TaskRequirements, TesterResult, VerificationResult, TeacherExplanation, OptimizerResult
+from agents.llm_utils import parse_json_answer
 
 SYSTEM_PROMPT = """
 Ты - Teacher, агент образовательной системы для изучения программирования.
@@ -76,6 +76,7 @@ class Teacher:
         fixed_code: str,
         verification: VerificationResult,
         tester_result: Optional[TesterResult] = None,
+        optimizer_result: Optional[OptimizerResult] = None
     ) -> TeacherExplanation:
 
         if not original_code.strip():
@@ -92,6 +93,12 @@ class Teacher:
                 f"итог Tester: {tester_result.summary}"
             )
 
+        optimization_text = (
+            optimizer_result.model_dump_json(indent=2)
+            if optimizer_result is not None
+            else "Оптимизация не проводилась."
+        )
+
         user_message = (
             "Объясни студенту результат.\n\n"
             f"ТРЕБОВАНИЯ К ЗАДАЧЕ:\n{requirements.model_dump_json(indent=2)}\n\n"
@@ -99,6 +106,10 @@ class Teacher:
             f"ИСПРАВЛЕННЫЙ КОД:\n{fixed_code}\n\n"
             f"РЕЗУЛЬТАТ ПРОВЕРКИ:\n{verification.model_dump_json(indent=2)}"
             f"{tests_text}"
+            f"""
+            РЕЗУЛЬТАТ ОПТИМИЗАЦИИ:
+            {optimization_text}
+            """
         )
 
         request = ChatCompletionRequest(
