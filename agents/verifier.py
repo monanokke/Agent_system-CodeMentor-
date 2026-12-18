@@ -1,4 +1,6 @@
-from agents.llm_utils import Agent
+from pydantic import BaseModel, Field
+
+from agents.llm_utils import Agent, InvalidResponse, record
 from models.schemas import DisputedOutput, ExerciseReview, VerificationResult
 
 SYSTEM_PROMPT = """
@@ -40,6 +42,16 @@ SYSTEM_PROMPT = """
 """
 
 
+class Check(BaseModel):
+    text: str
+    ok: bool
+    note: str
+
+
+class CompactReview(VerificationResult):
+    requirements_check: list[Check] = Field(min_length=1)
+
+
 class Verifier(Agent):
     def resolve(self, task, stdin):
         return self.ask(
@@ -50,14 +62,30 @@ class Verifier(Agent):
         )
 
     def verify(self, requirements, original_code, fixed_code, tester_result):
-        return self.ask(
-            VerificationResult,
-            SYSTEM_PROMPT,
+        data = dict(
             requirements=requirements,
             original_code=original_code,
             fixed_code=fixed_code,
             tests=tester_result,
         )
+        try:
+            return self.ask(VerificationResult, SYSTEM_PROMPT, **data)
+        except InvalidResponse:
+            # Preserve the verdict and every check. Never infer a missing boolean.
+            prompt = SYSTEM_PROMPT.split("Для каждого пункта")[0] + (
+                "Проверь все требования. Каждый элемент requirements_check — объект "
+                "с полями text (требование), ok (true либо false), note (комментарий)."
+            )
+            review = self.ask(CompactReview, prompt, **data)
+            result = VerificationResult(
+                **review.model_dump(exclude={"requirements_check"}),
+                requirements_check=[
+                    dict(requirement=c.text, satisfied=c.ok, comment=c.note)
+                    for c in review.requirements_check
+                ],
+            )
+            record("VerificationResult", result)
+            return result
 
     def review_task(self, original, goal, exercise):
         return self.ask(

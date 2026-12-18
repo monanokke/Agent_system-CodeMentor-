@@ -77,6 +77,16 @@ def run(code, value):
 
 
 class MentorTests(unittest.TestCase):
+    def test_verifier_retry_preserves_negative_check(self):
+        from agents.verifier import Verifier
+
+        broken = dict(OK, requirements_check=[{"requirement": "increment"}])
+        retry = dict(OK, requirements_check=[dict(text="increment", ok=False, note="bug")])
+        client = Client(broken, broken, broken, retry)
+        report = Verifier(client=client).verify(REQ, BAD, GOOD, {})
+        self.assertFalse(report.requirements_check[0].satisfied)
+        self.assertEqual(report.requirements_check[0].comment, "bug")
+
     def test_retry_and_feedback(self):
         client = Client(
             REQ,
@@ -471,6 +481,19 @@ class ExerciseSafetyTests(unittest.TestCase):
         lesson, _ = mentor("increment", BAD, client, run, level="advanced")
         self.assertEqual(client.inputs[6]["difficulty"], "advanced")
         self.assertEqual(lesson.priorities[0].difficulty, "advanced")
+
+    def test_unsupported_generated_code_requires_fresh_checks(self):
+        unsupported = "a = {}\ndel a[0]"
+        client = Client(
+            REQ, ISSUES, dict(PLAN, reference_code=unsupported),
+            {"lines": ["x = int(input())", "print(x+1)"]},
+            {"cases": [{"stdin": "1", "stdout": "2"}, {"stdin": "5", "stdout": "6"}]},
+            FIX, dict(OPT, optimized_code=unsupported),
+            FIX, OPT, OK, LESSON, TASK, REVIEW,
+        )
+        _, exercise = mentor("increment", BAD, client)
+        self.assertIn("unsupported_in_monty", client.inputs[7]["feedback"])
+        self.assertEqual(exercise.task.title, "pairs")
 
     def test_split_plan_after_broken_json(self):
         client = Client(

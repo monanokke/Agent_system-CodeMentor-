@@ -2,6 +2,7 @@ from agents.llm_utils import Agent
 from models.schemas import FixedResult
 
 SYSTEM_PROMPT = """
+В Monty нет del, используй pop. Не используй sys, файлы и сторонние модули. В строках Python предпочитай одинарные кавычки.
 Среда Monty поддерживает подмножество Python. Для ввода и вывода используй input() и print(), избегай sys.stdin, файлов и внешних библиотек.
 Ты - Fixer, агент образовательной системы для изучения программирования.
 

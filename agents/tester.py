@@ -2,10 +2,12 @@ from pydantic import BaseModel, Field
 
 from agents.llm_utils import Agent, InvalidResponse, record
 from models.schemas import TestCase, TesterResult, TestPlan, TestResult
-from sandbox import run_python
+from sandbox import SandboxError, run_python
 
 SYSTEM_PROMPT = """
+В Monty нет del, используй pop. Не используй sys, файлы и сторонние модули. В строках Python предпочитай одинарные кавычки.
 Ты Tester системы CodeMentor. По условию составь три независимых теста.
+Используй небольшие входы, которые легко проверить вручную. Не выводи длинные последовательности, если можно выбрать меньший допустимый размер.
 Добавь типичный и граничный случаи. Не повторяй открытые примеры. Напиши независимое короткое решение в reference_code на Python с input() и print(). Используй только допустимые
 входы и однозначные ответы. input_data и expected_output — точные строки stdin и stdout
 без пояснений. Верни один объект с reference_code и generated_tests.
@@ -67,7 +69,11 @@ class Tester(Agent):
         try:
             return self.check_plan(plan, task, cases, verifier, runner)
         except PlanConflict:
-            return self.check_plan(self.split_plan(task), task, cases, verifier, runner)
+            pass
+        except SandboxError as exc:
+            if "NotImplementedError:" not in str(exc):
+                raise
+        return self.check_plan(self.split_plan(task), task, cases, verifier, runner)
 
     def check_plan(self, plan, task, public, verifier, runner):
         cases = list(public)

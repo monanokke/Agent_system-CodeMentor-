@@ -1,0 +1,8 @@
+﻿test_id;task_id;repeat;level;status;has_error;detected;line_correct;expected_topic;topic;topic_correct;mode;mode_correct;difficulty;difficulty_correct;hidden_count;before;after;fixed;regressed;examples_passed;fix_attempts;agents_completed;calls;tokens;seconds;exercise_candidates;student_reuse;solution_reuse;repeats_rejected;test_disputes;invalid_responses;prompt_chars;raw_topic;raw_mode
+2;1;1;beginner;success;False;False;;;input_output;;challenge;True;intermediate;True;3;3;3;;False;True;1;8;9;9604;19.054;1;0;0;0;0;0;27225;input_output;challenge
+25;25;1;beginner;success;True;True;True;indexing;indexing;True;practice;True;beginner;True;3;0;3;True;;True;1;8;13;12017;21.374;2;0;1;1;1;2;35110;indexing;practice
+37;37;1;intermediate;success;True;True;False;initialization;loop_boundaries;False;practice;True;intermediate;True;3;1;3;True;;True;1;8;10;11222;23.249;1;0;0;0;0;1;30694;loop_boundaries;practice
+53;53;1;intermediate;success;True;True;False;algorithms;arithmetic;False;practice;True;intermediate;True;3;1;3;True;;True;2;8;21;29580;59.782;4;0;2;2;0;2;79979;arithmetic;practice
+64;63;1;advanced;success;False;False;;;algorithms;;challenge;True;advanced;True;3;3;3;;False;True;1;8;9;11177;22.172;1;0;0;0;0;0;31302;algorithms;challenge
+72;71;1;advanced;success;False;False;;;algorithms;;challenge;True;advanced;True;3;3;3;;False;True;1;8;9;10372;24.684;1;0;0;0;0;0;31426;algorithms;challenge
+79;79;1;advanced;pipeline_error;True;True;True;algorithms;;;;;;;3;1;;;;;1;5;8;11946;24.367;0;0;0;0;0;3;28934;;

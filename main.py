@@ -199,7 +199,18 @@ def mentor(task, code, client, runner=run_python, examples=(), *, level=None):
         candidate = fixer.fix_code(requirements, code, feedback).fixed_code
         optimized = optimizer.optimize(candidate, requirements, analysis)
         proposed = optimized.optimized_code
-        tests = original if proposed == code else tester.test(proposed, cases, runner)
+        try:
+            tests = original if proposed == code else tester.test(proposed, cases, runner)
+        except SandboxError as exc:
+            if "NotImplementedError:" not in str(exc):
+                raise
+            feedback = {
+                "analysis": analysis,
+                "student_tests": original,
+                "previous_code": proposed,
+                "unsupported_in_monty": str(exc),
+            }
+            continue
         record("candidate_tests", tests)
         report = verifier.verify(requirements, code, proposed, tests)
         if accepted(report, tests):
