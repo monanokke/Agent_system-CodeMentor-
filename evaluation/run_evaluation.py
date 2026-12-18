@@ -2,7 +2,6 @@ import argparse
 import csv
 import json
 import os
-import subprocess
 from time import perf_counter
 
 from dotenv import load_dotenv
@@ -12,7 +11,7 @@ from agents.tester import Tester
 from evaluation.data import ROOT, cases, load, save
 from evaluation.metrics import export
 from main import mentor
-from sandbox import IMAGE, run_python
+from sandbox import check_docker, run_python
 
 
 def evaluate(sample, repeat, client, runner=run_python):
@@ -196,11 +195,9 @@ def main():
     if not key:
         p.error("Укажите GIGACHAT_CREDENTIALS в .env")
     try:
-        subprocess.run(
-            ["docker", "image", "inspect", IMAGE], check=True, stdout=subprocess.DEVNULL
-        )
-    except (OSError, subprocess.CalledProcessError):
-        p.error("Запустите Docker и выполните docker pull " + IMAGE)
+        check_docker()
+    except RuntimeError as exc:
+        p.error(str(exc))
     if not args.resume:
         base.mkdir(exist_ok=True)
         n = (

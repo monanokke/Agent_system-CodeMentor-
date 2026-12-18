@@ -17,8 +17,27 @@ for kind, limit in [(resource.RLIMIT_AS,134217728),(resource.RLIMIT_CPU,2),
                     (resource.RLIMIT_CORE,0)]:
     resource.setrlimit(kind,(limit,limit))
 code=json.loads(sys.stdin.buffer.readline())
+# Signal successful interpreter startup before running even invalid submissions.
+sys.stdout.buffer.write(b"~")
+sys.stdout.buffer.flush()
 exec(compile(code,'solution.py','exec'), {'__name__':'__main__'})
 """
+
+
+def check_docker():
+    for args, message in [
+        (
+            ["info"],
+            "Docker недоступен. На Mac откройте Docker Desktop (open -a Docker) и дождитесь успешного docker info.",
+        ),
+        (["image", "inspect", IMAGE], "Проверьте образ командой docker pull " + IMAGE),
+    ]:
+        try:
+            subprocess.run(
+                ["docker", *args], check=True, timeout=15, capture_output=True
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(message) from exc
 
 
 def run_python(code, stdin):
@@ -61,14 +80,18 @@ def run_python(code, stdin):
                     if not chunk:
                         break
                     output.extend(chunk)
-                    if len(output) > LIMIT:
+                    if len(output) > LIMIT + 1:
                         return "", "Превышен лимит вывода"
                 else:
+                    if not output:
+                        raise RuntimeError(
+                            "Docker не успел запустить Python. Проверьте docker info."
+                        )
                     return "", "Истекло время выполнения"
                 status = proc.wait(timeout=max(0, deadline - time.monotonic()))
-                if status in (125, 126, 127):
+                if not output.startswith(b"~"):
                     raise RuntimeError("Проверьте Docker и наличие образа " + IMAGE)
-                return output.decode(errors="replace"), (
+                return output[1:].decode(errors="replace"), (
                     f"Код завершения {status}" if status else None
                 )
             except subprocess.TimeoutExpired:
