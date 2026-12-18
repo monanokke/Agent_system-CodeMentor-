@@ -194,6 +194,12 @@ def main():
     p = argparse.ArgumentParser()
     group = p.add_mutually_exclusive_group()
     group.add_argument("--id", type=positive)
+    group.add_argument(
+        "--ids",
+        nargs="+",
+        type=positive,
+        help="Номера тестов через пробел, каждый один раз",
+    )
     group.add_argument("--limit", type=positive)
     group.add_argument("--resume", type=lambda s: positive(s.removeprefix("run_")))
     p.add_argument("--repeat", type=positive)
@@ -219,6 +225,12 @@ def main():
             if (not args.id or s.test_id == args.id)
             and (not args.level or s.difficulty == args.level)
         ][: args.limit]
+        if args.ids:
+            indexed = {s.test_id: s for s in rows}
+            missing = sorted(set(args.ids) - indexed.keys())
+            if missing:
+                p.error(f"Нет тестов в выбранном наборе: {missing}")
+            rows = [indexed[i] for i in dict.fromkeys(args.ids)]
         if not rows:
             p.error("Нет подходящих примеров")
         repeat = args.repeat or 1

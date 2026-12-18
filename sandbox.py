@@ -41,7 +41,8 @@ def adapt(code):
 
 
 def run_python(code, stdin):
-    source = StringIO(stdin, newline=None)
+    # A blank example represents one empty input line, not immediate EOF.
+    source = StringIO(stdin if stdin else "\n", newline=None)
     parts = []
     size = 0
 

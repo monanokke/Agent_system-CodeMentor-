@@ -17,7 +17,7 @@ from agents.task_generator import TaskGenerator
 from agents.teacher import Teacher
 from agents.tester import Tester
 from agents.verifier import Verifier
-from models.schemas import ExerciseCheck, TestCase
+from models.schemas import ExerciseCheck, TestCase, topic_key
 from sandbox import run_python
 
 
@@ -36,12 +36,18 @@ def practice(task, code, goal, generator, verifier, runner, approved_code):
     feedback = None
     for _ in range(2):
         exercise = generator.generate_task(task, "Python", code, goal, feedback)
+        rejected = {"previous": exercise.task.description[:500]}
         if (
-            exercise.target_topic != goal.topic
+            topic_key(exercise.target_topic)
+            not in {goal.topic_id, topic_key(goal.topic)}
             or exercise.difficulty != goal.difficulty
         ):
-            feedback = "Сохрани тему и сложность из цели Teacher."
+            feedback = {
+                **rejected,
+                "reason": f"Нужны target_topic={goal.topic_id}, difficulty={goal.difficulty}",
+            }
             continue
+        exercise.target_topic = goal.topic
         examples = [
             TestCase(
                 name=str(i),
@@ -68,25 +74,34 @@ def practice(task, code, goal, generator, verifier, runner, approved_code):
             ),
         )
         if student or solution or duplicate:
+            hint = {
+                "min_max": "Найди разность двух экстремумов, а не один экстремум.",
+                "strings": "Измени набор обрабатываемых символов. Например, разверни только часть строки.",
+            }.get(goal.topic_id, "Потребуй другой результат с тем же навыком.")
             feedback = {
-                "rejected": exercise.task.title,
-                "reason": "Повтор или старый код проходит все примеры. Измени вычисление и добавь различающий пример.",
+                **rejected,
+                "reason": "Повтор условия или прежнее решение прошло все примеры. "
+                + hint,
+                "student_reuse": student,
+                "solution_reuse": solution,
             }
+
             continue
         review = verifier.review_task(task, goal, exercise)
         if not review.approved:
-            feedback = review.feedback
+            feedback = {**rejected, "reason": review.feedback}
             continue
         result = Tester.test(review.reference_code, examples, runner)
         record("exercise_tests", result)
         if result.overall_passed:
             return exercise
         feedback = {
-            "problem": "Примеры расходятся с проверочным решением",
+            **rejected,
+            "reason": "Примеры расходятся с проверочным решением",
             "tests": result,
         }
     raise RuntimeError(
-        "Не удалось подтвердить корректность нового задания за две попытки."
+        f"Не удалось подтвердить корректность нового задания за две попытки. {feedback['reason']}"
     )
 
 

@@ -114,6 +114,23 @@ Topic = Literal[
 ]
 
 
+def topic_key(value):
+    aliases = {
+        "синтаксис": "syntax",
+        "условия": "conditions",
+        "индексация": "indexing",
+        "границы цикла": "loop_boundaries",
+        "минимум и максимум": "min_max",
+        "нахождение минимума и максимума": "min_max",
+        "арифметика": "arithmetic",
+        "граничные случаи": "edge_cases",
+        "строки": "strings",
+        "инициализация переменных": "initialization",
+    }
+    raw = " ".join(str(value).casefold().split())
+    return aliases.get(raw, raw.replace(" ", "_").replace("-", "_"))
+
+
 class LearningGoal(BaseModel):
     topic_id: Topic
 
@@ -122,21 +139,8 @@ class LearningGoal(BaseModel):
     def normalize_topic(cls, data):
         if not isinstance(data, dict):
             return data
-        aliases = {
-            "синтаксис": "syntax",
-            "условия": "conditions",
-            "индексация": "indexing",
-            "границы цикла": "loop_boundaries",
-            "минимум и максимум": "min_max",
-            "нахождение минимума и максимума": "min_max",
-            "арифметика": "arithmetic",
-            "граничные случаи": "edge_cases",
-            "строки": "strings",
-            "инициализация переменных": "initialization",
-        }
         for field in ("topic_id", "topic"):
-            raw = str(data.get(field, "")).lower().strip()
-            key = aliases.get(raw, raw.replace(" ", "_").replace("-", "_"))
+            key = topic_key(data.get(field, ""))
             if key in get_args(Topic) and key != "other":
                 return {**data, "topic_id": key}
         return data
@@ -185,7 +189,7 @@ class OptimizerResult(BaseModel):
 class TestCase(BaseModel):
     name: str
     description: str = Field(min_length=1)
-    input_data: str = Field(min_length=1)
+    input_data: str
     expected_output: str
     test_type: Literal["positive", "edge", "negative", "boundary"]
     is_critical: bool = False
