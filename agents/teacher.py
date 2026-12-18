@@ -1,10 +1,5 @@
-from gigachat import GigaChat
-from gigachat.models import ChatCompletionRequest, ChatMessage
-
-from typing import Optional
-
-from models.schemas import TaskRequirements, TesterResult, VerificationResult, TeacherExplanation, OptimizerResult
-from agents.llm_utils import parse_json_answer
+from agents.llm_utils import Agent
+from models.schemas import TeacherExplanation
 
 SYSTEM_PROMPT = """
 Ты - Teacher, агент образовательной системы для изучения программирования.
@@ -41,89 +36,34 @@ SYSTEM_PROMPT = """
 - Вопросы для проверки не должны содержать ответов.
 - Если информации нет, оставляй соответствующий список пустым, а строки - пустыми.
 - Верни только корректный JSON без Markdown и пояснений.
-
-Формат JSON:
-{
-    "summary": "строка",
-    "what_was_wrong": [],
-    "changes": [
-        {"change": "строка", "why": "строка"}
-    ],
-    "why_it_works": "строка",
-    "how_to_avoid": [],
-    "edge_cases": [],
-    "alternatives": [],
-    "check_questions": [],
-    "analogy": "строка"
-}
+Сгруппируй связанные ошибки по причинам в priorities, сначала важнейший навык.
+Для practice укажи наблюдаемые свидетельства из исходного кода и тестов, причину только как гипотезу.
+Если решение верное и пробелов не видно, предложи challenge на следующий уровень без выдуманных ошибок.
+Укажи сложность упражнения с учётом уровня ученика. Отделяй улучшения от ошибок.
 """
 
 
-class Teacher:
-
-    def __init__(self, api_key: str):
-        self.client = GigaChat(
-            base_url="https://api.giga.chat/v1",
-            credentials=api_key,
-            scope="GIGACHAT_API_PERS",
-            verify_ssl_certs=False
-        )
-
+class Teacher(Agent):
     def explain(
         self,
-        requirements: TaskRequirements,
-        original_code: str,
-        fixed_code: str,
-        verification: VerificationResult,
-        tester_result: Optional[TesterResult] = None,
-        optimizer_result: Optional[OptimizerResult] = None
-    ) -> TeacherExplanation:
-
-        if not original_code.strip():
-            raise ValueError("Ошибка: Исходный код пустой")
-        if not fixed_code.strip():
-            raise ValueError("Ошибка: Исправленный код пустой")
-
-        tests_text = ""
-        if tester_result is not None:
-            failed = [r for r in tester_result.test_results if not r.passed]
-            tests_text = (
-                f"\n\nРЕЗУЛЬТАТ ТЕСТИРОВАНИЯ:\nвсе тесты пройдены: {tester_result.overall_passed}\n"
-                f"упавшие тесты: {[r.model_dump() for r in failed]}\n"
-                f"итог Tester: {tester_result.summary}"
-            )
-
-        optimization_text = (
-            optimizer_result.model_dump_json(indent=2)
-            if optimizer_result is not None
-            else "Оптимизация не проводилась."
+        requirements,
+        original_code,
+        fixed_code,
+        verification,
+        tester_result,
+        optimizer_result,
+        analysis,
+        original_tests,
+    ):
+        return self.ask(
+            TeacherExplanation,
+            SYSTEM_PROMPT,
+            requirements=requirements,
+            original_code=original_code,
+            fixed_code=fixed_code,
+            verification=verification,
+            corrected_tests=tester_result,
+            optimization=optimizer_result,
+            analysis=analysis,
+            original_tests=original_tests,
         )
-
-        user_message = (
-            "Объясни студенту результат.\n\n"
-            f"ТРЕБОВАНИЯ К ЗАДАЧЕ:\n{requirements.model_dump_json(indent=2)}\n\n"
-            f"ИСХОДНЫЙ КОД:\n{original_code}\n\n"
-            f"ИСПРАВЛЕННЫЙ КОД:\n{fixed_code}\n\n"
-            f"РЕЗУЛЬТАТ ПРОВЕРКИ:\n{verification.model_dump_json(indent=2)}"
-            f"{tests_text}"
-            f"""
-            РЕЗУЛЬТАТ ОПТИМИЗАЦИИ:
-            {optimization_text}
-            """
-        )
-
-        request = ChatCompletionRequest(
-            model="GigaChat-3-Ultra",
-            messages=[
-                ChatMessage(role="system", content=SYSTEM_PROMPT),
-                ChatMessage(role="user", content=user_message)
-            ]
-        )
-
-        response = self.client.chat.create(request)
-
-        answer = response.messages[0].content[0].text
-
-        data = parse_json_answer(answer)
-
-        return TeacherExplanation.model_validate(data)

@@ -1,3 +1,4 @@
-gigachat
-pydantic
-python-dotenv
+gigachat==0.2.4
+pydantic>=2.7,<3
+python-dotenv>=1,<2
+httpx>=0.25,<1

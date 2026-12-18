@@ -1,142 +1,201 @@
-
+import argparse
 import os
+import sys
+from pathlib import Path
+from subprocess import SubprocessError
 
 from dotenv import load_dotenv
+from gigachat.exceptions import GigaChatException
+from httpx import HTTPError
 
-from agents.reader import Reader
 from agents.analyzer import Analyzer
 from agents.fixer import Fixer
+from agents.llm_utils import connect
 from agents.optimizer import Optimizer
+from agents.reader import Reader
+from agents.task_generator import TaskGenerator
+from agents.teacher import Teacher
 from agents.tester import Tester
 from agents.verifier import Verifier
-from agents.teacher import Teacher
-from agents.task_generator import TaskGenerator
-
-load_dotenv()
-
-api_key = os.getenv("GIGACHAT_CREDENTIALS")
-
-if not api_key:
-    raise ValueError("Не найден ключ GigaChat API")
-
-reader = Reader(api_key)
-analyzer = Analyzer(api_key)
-fixer = Fixer(api_key)
-optimizer = Optimizer(api_key)
-tester = Tester(api_key)
-verifier = Verifier(api_key)
-teacher = Teacher(api_key)
-task_generator = TaskGenerator(
-    api_key,
-    model="GigaChat-3-Ultra"
-)
+from models.schemas import TestCase
+from sandbox import run_python
 
 
-task = """
-Напишите программу на Python, которая получает список целых чисел
-и выводит самое большое число из этого списка.
-"""
-
-student_code = """
-numbers = [3, 8, 2, 5]
-print(min(numbers))
-"""
-
-
-# ЭТАП 1. READER
-reader_result = reader.read_task(task)
-
-print("\nРезультат Reader:")
-print(reader_result.model_dump_json(indent=2))
+def accepted(report, tests):
+    return (
+        tests.overall_passed
+        and report.verdict == "approved"
+        and bool(report.requirements_check)
+        and all(check.satisfied for check in report.requirements_check)
+        and not report.new_issues
+        and not report.unresolved_issues
+    )
 
 
-# ЭТАП 2. ANALYZER
-analysis_result = analyzer.analyze_code(
-    task_text=reader_result.model_dump_json(indent=2),
-    code_text=student_code
-)
+def practice(task, code, goal, generator, verifier, runner):
+    feedback = None
+    for _ in range(2):
+        exercise = generator.generate_task(task, "Python", code, goal, feedback)
+        if (
+            exercise.target_topic != goal.topic
+            or exercise.difficulty != goal.difficulty
+        ):
+            feedback = "Сохрани тему и сложность из цели Teacher."
+            continue
+        review = verifier.review_task(task, goal, exercise)
+        if not review.approved:
+            feedback = review.feedback
+            continue
+        examples = [
+            TestCase(
+                name=str(i),
+                description="Пример",
+                test_type="positive",
+                input_data=e.input,
+                expected_output=e.output,
+            )
+            for i, e in enumerate(exercise.task.examples, 1)
+        ]
+        result = Tester.test(review.reference_code, examples, runner)
+        if result.overall_passed:
+            return exercise
+        feedback = {
+            "problem": "Примеры расходятся с проверочным решением",
+            "tests": result.test_results,
+        }
+    raise RuntimeError(
+        "Не удалось подтвердить корректность нового задания за две попытки."
+    )
 
-print("\nРезультат Analyzer:")
-print(analysis_result.model_dump_json(indent=2))
 
-
-# ЭТАП 3. FIXER
-fixed_result = fixer.fix_code(
-    task_text=reader_result.model_dump_json(indent=2),
-    code_text=student_code,
-    issues_json=analysis_result.model_dump_json(indent=2)
-)
-
-print("\nРезультат Fixer:")
-print(fixed_result.model_dump_json(indent=2))
-
-
-# ЭТАП 4. OPTIMIZER
-optimizer_result = optimizer.optimize(
-    code=fixed_result.fixed_code,
-    requirements=reader_result,
-    analysis_notes=analysis_result.model_dump_json(indent=2)
-)
-
-print("\nРезультат Optimizer:")
-print(optimizer_result.model_dump_json(indent=2))
-
-
-# ЭТАП 5. TESTER
-tester_result = tester.test(
-    code=optimizer_result.optimized_code,
-    requirements=reader_result,
-    additional_context=optimizer_result.model_dump_json(indent=2)
-)
-
-print("\nРезультат Tester:")
-print(tester_result.model_dump_json(indent=2))
-
-# ЭТАП 6. VERIFIER
-verification_result = verifier.verify(
-    requirements=reader_result,
-    original_code=student_code,
-    fixed_code=optimizer_result.optimized_code,
-    tester_result=tester_result
-)
-
-print("\nРезультат Verifier:")
-print(verification_result.model_dump_json(indent=2))
-
-# ЭТАП 7. TEACHER
-teacher_result = teacher.explain(
-    requirements=reader_result,
-    original_code=student_code,
-    fixed_code=optimizer_result.optimized_code,
-    verification=verification_result,
-    tester_result=tester_result,
-    optimizer_result=optimizer_result
-)
-
-print("\nРезультат Teacher:")
-print(teacher_result.model_dump_json(indent=2))
-
-# ЭТАП 8. TASK GENERATOR
-
-if analysis_result.errors:
-    lines = student_code.splitlines()
-
-    for issue in analysis_result.errors:
-        if 1 <= issue.line <= len(lines):
-            error_code = lines[issue.line - 1]
-        else:
-            error_code = student_code
-
-        generated_task = task_generator.generate_task(
-            original_task=task,
-            programming_language=reader_result.language or "Python",
-            student_code=student_code,
-            error_code=error_code,
-            error_explanation=issue.description
+def mentor(task, code, client, runner=run_python, examples=()):
+    if not task.strip() or not code.strip():
+        raise ValueError("Нужны условие и код")
+    reader, analyzer, fixer, optimizer, tester, verifier, teacher, generator = (
+        cls(client=client)
+        for cls in (
+            Reader,
+            Analyzer,
+            Fixer,
+            Optimizer,
+            Tester,
+            Verifier,
+            Teacher,
+            TaskGenerator,
         )
+    )
+    cases = list(examples)
+    for case in cases:
+        task += f"\nПример ввода\n{case.input_data}\nПример вывода\n{case.expected_output}\n"
+    requirements = reader.read_task(task)
+    if not requirements.language.lower().strip().startswith(("python", "питон")):
+        raise ValueError("Исполнение поддерживается только для Python 3")
+    analysis = analyzer.analyze_code(requirements, code)
+    for case in tester.plan(task, requirements):
+        if not any(c.input_data.rstrip() == case.input_data.rstrip() for c in cases):
+            cases.append(case)
+    original = tester.test(code, cases, runner)
+    feedback = {"analysis": analysis, "student_tests": original}
+    for attempt in range(3):
+        if attempt == 0 and original.overall_passed and not analysis.errors:
+            candidate = code
+        else:
+            candidate = fixer.fix_code(requirements, code, feedback).fixed_code
+        optimized = optimizer.optimize(candidate, requirements, feedback)
+        proposed = optimized.optimized_code
+        tests = original if proposed == code else tester.test(proposed, cases, runner)
+        report = verifier.verify(requirements, code, proposed, tests)
+        if accepted(report, tests):
+            break
+        feedback.update(previous_code=proposed, tests=tests, verification=report)
+    else:
+        raise RuntimeError(
+            "После трёх проверок решение не подтверждено. Проверьте условие и тесты."
+        )
+    lesson = teacher.explain(
+        requirements, code, proposed, report, tests, optimized, analysis, original
+    )
+    exercise = practice(task, code, lesson.priorities[0], generator, verifier, runner)
+    return lesson, exercise
 
-        print("\nСгенерированная учебная задача:")
-        print(generated_task.model_dump_json(indent=2))
 
-else:
-    print("\nОшибок не найдено. Генерация дополнительной задачи пропущена.")
+def multiline(label):
+    print(label + " (отдельная строка END завершает ввод)")
+    lines = []
+    while (line := input()) != "END":
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def main():
+    load_dotenv()
+    parser = argparse.ArgumentParser(description="CodeMentor • Python 3, stdin/stdout")
+    parser.add_argument("--task", type=Path, help="Условие с форматами ввода и вывода")
+    parser.add_argument("--code", type=Path, help="Файл решения Python")
+    parser.add_argument(
+        "--example",
+        nargs=2,
+        type=Path,
+        action="append",
+        default=[],
+        metavar=("INPUT", "OUTPUT"),
+    )
+    args = parser.parse_args()
+    key = os.getenv("GIGACHAT_CREDENTIALS")
+    if not key:
+        parser.error("Задайте GIGACHAT_CREDENTIALS")
+    task = (
+        args.task.read_text(encoding="utf8")
+        if args.task
+        else multiline("Условие, форматы ввода и вывода, ограничения")
+    )
+    code = (
+        args.code.read_text(encoding="utf8")
+        if args.code
+        else multiline("Ваш код Python")
+    )
+    examples = [
+        TestCase(
+            name=f"Пример {i}",
+            description="Из условия",
+            test_type="positive",
+            input_data=src.read_text(encoding="utf8"),
+            expected_output=out.read_text(encoding="utf8"),
+        )
+        for i, (src, out) in enumerate(args.example, 1)
+    ]
+    if not task.strip():
+        parser.error("Пустое условие")
+    with connect(key) as client:
+        lesson, exercise = mentor(
+            "Python 3, stdin/stdout.\n" + task, code, client, examples=examples
+        )
+    goal = lesson.priorities[0]
+    new = exercise.task
+    print(lesson.summary, *lesson.what_was_wrong, *lesson.how_to_avoid, sep="\n")
+    print("\nНавык для практики", goal.skill, *goal.evidence, sep="\n")
+    print(
+        "\n" + new.title,
+        exercise.difficulty,
+        exercise.learning_objective,
+        new.description,
+        "Ввод",
+        new.input_data,
+        "Вывод",
+        new.output_data,
+        *new.constraints,
+        sep="\n",
+    )
+    for i, example in enumerate(new.examples, 1):
+        print(f"\nПример {i}", "Ввод", example.input, "Вывод", example.output, sep="\n")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (GigaChatException, HTTPError) as exc:
+        sys.exit(
+            f"GigaChat ({type(exc).__name__}). Проверьте подключение, ключ, модель и сертификаты."
+        )
+    except (RuntimeError, ValueError, OSError, EOFError, SubprocessError) as exc:
+        sys.exit(str(exc))

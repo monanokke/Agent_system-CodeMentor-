@@ -3,3 +3,6 @@
 __pycache__/
 *.py[cod]
 .idea/
+
+.DS_Store
+.ruff_cache/
