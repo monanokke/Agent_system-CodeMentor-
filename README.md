@@ -100,14 +100,20 @@ python -m unittest discover -s tests -v
 
 Тесты выполняют учебные программы в Monty с подготовленными ответами агентов.
 
-## Эксперименты с 80 решениями
+## Эксперименты
+
+| Запуск | Выборка | Завершено | Метрики |
+|---|---|---:|---|
+| [run_008](evaluation/results/run_008) | Базовый эксперимент на полном наборе | 41/80 (51,25%) | [JSON](evaluation/results/run_008/metrics.json) |
+| [run_010](evaluation/results/run_010) | Пилот на семи ранее неудачных примерах | 6/7 (85,71%) | [JSON](evaluation/results/run_010/metrics.json) |
+| [run_011](evaluation/results/run_011) | Контроль на полном наборе | 66/80 (82,50%) | [JSON](evaluation/results/run_011/metrics.json) |
 
 Все команды выполняйте из корня проекта после установки зависимостей. Модуль [evaluation](evaluation/README.md) сохраняет результаты по номерам тестов, повторяет эксперименты и рассчитывает метрики.
 
 ```sh
 python -m evaluation.check_dataset
 python -m evaluation.run_evaluation --id 1
-python -m evaluation.metrics --run run_001
+python -m evaluation.metrics --run run_011
 ```
 
 [Сравнение экспериментов и проверка участия агентов](evaluation/CONTROL.md)
